@@ -1,0 +1,103 @@
+# ============================================================
+# Montage-Check: sitzt die Zange wirklich, oder ist nur der Klipp zu?
+#
+#   cp vorlagen/montage-check.yaml ../kalibrierungen/<datum>-montage/job.yaml
+#   python ha_fetch.py --job ../kalibrierungen/<datum>-montage/job.yaml --url ...
+#   python cal_from_csv.py ../kalibrierungen/<datum>-montage/job.yaml \
+#       --nur-neuklemm --max-streuung 1.0
+#
+# Exit 0 = alle geprueften Kanaele unter der Grenze. Exit 1 = ein Kanal streut
+# zu stark, Sitz pruefen. Exit 2 = keine Laststufe mit mehr als einer Klemmung.
+#
+# ------------------------------------------------------------
+# Was dieser Check kann, und was nicht
+# ------------------------------------------------------------
+# Ein schlechter Sitz wirkt MULTIPLIKATIV - er skaliert die Kennlinie, statt
+# sie zu verbiegen. An der Kurvenform ist er deshalb nicht zu sehen, und OHNE
+# LAST ist er gar nicht messbar: eine geschlossene Zange liest am Sequencer
+# exakt 0.0, die Messung liegt am Boden des ADC. Es braucht also Strom.
+#
+# Dieser Test vergleicht einen Kanal mit SICH SELBST ueber mehrere Klemmungen.
+# Dafuer wird kein Referenzgeraet gebraucht - aber die Last muss ueber alle
+# Fenster RUHIG STEHEN. Driftet der Primaerstrom, erscheint das als
+# Sitz-Streuung, und der Test wird pessimistisch. Gemessen am 2026-09-26:
+# mit echtem Referenzstrom 0.18-0.45 %, mit festem Dummy 0.64-0.86 % - die
+# Differenz war die Lastdrift von 0.5 % ueber die drei Fenster, nicht der Sitz.
+#
+# Daraus folgt die Rangfolge:
+#   1. Referenzgeraet in Reihe, wenn es geht -> entities.referenz_strom
+#      setzen und die referenz_strom-Zeilen unten weglassen. Dann rechnet der
+#      Test die Drift heraus und die Zahl ist die echte Sitz-Unsicherheit.
+#   2. Kein Messgeraet -> Dummy wie unten. Die Zahl ist dann eine OBERGRENZE.
+#      Zum Vergleich der Kanaele gegeneinander taugt sie trotzdem: ein
+#      Ausreisser bleibt ein Ausreisser.
+#
+# PV-Strings taugen als Last nicht - Wolken sind Drift. Ein Heizluefter schon.
+# ============================================================
+
+aufbau:
+  datum: ""                       # TODO
+  durchgefuehrt_von: ""           # TODO
+  zweck: "Montage-Check, keine Kalibrierung"
+  last: ""                        # TODO, muss ruhig stehen
+  geklemmter_kanal: ""            # TODO welche Zange wurde umgeklemmt
+
+quellen:
+  - csv/*.csv
+
+entities:
+  # Optional und ausdruecklich empfohlen, wenn ein Messgeraet in Reihe liegt:
+  # dann die referenz_strom-Zeilen bei den Messpunkten LOESCHEN.
+  # referenz_strom: sensor.plug_pm_current
+  kanaele:
+    0: sensor.wechselrichter_ch_0_current
+    1: sensor.wechselrichter_ch_1_current
+    2: sensor.wechselrichter_ch_2_current
+    3: sensor.wechselrichter_ch_3_current
+    4: sensor.wechselrichter_ch_4_current
+    5: sensor.wechselrichter_ch_5_current
+
+defaults:
+  # 30 s = 2 x update_interval. Zwischen den Fenstern wird nur geklemmt, nicht
+  # die Last geaendert - es ist also nur die Flanke abzuschneiden.
+  einschwingzeit: 30s
+  mad_faktor: 3.0
+  min_samples: 3
+  zeitzone: local
+  # Ohne Nullmessung sind rand_quantil und die Bandgrenzen ohne Wirkung; sie
+  # stehen hier nur, damit die Datei zum Schema passt.
+  rand_quantil: 1.0
+  band_niedrig: 3.0
+  band_hoch: 9.0
+  max_vrms: 2.0
+
+# Keine nullmessung: sie kann Montagefehler nicht finden, siehe Kopf.
+
+# ---- Drei Klemmungen auf DERSELBEN Last ----
+# Drei, nicht zwei. Mit zwei Fenstern laesst sich nicht unterscheiden, ob der
+# Sitz nie gleich trifft (alle drei streuen) oder ob EINE Klemmung schlecht war
+# (erste und letzte stimmen, die mittlere schert aus). Das Werkzeug benennt,
+# welcher Fall vorliegt - und die beiden haben sehr verschiedene Konsequenzen.
+#
+# Zwischen den Fenstern ausschliesslich die zu pruefende Zange bewegen. Wird
+# eine andere angefasst, ist deren Kennlinie mit derselben Unsicherheit
+# behaftet und der Test sagt nichts mehr ueber den einen Kanal.
+messpunkte:
+  - von: ""                        # TODO Fenster 1, 10 min
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    referenz_strom: 1.0            # Dummy - loeschen, wenn ein Messgeraet da ist
+    bemerkung: "Montage-Check, Klemmung 1"
+  - von: ""                        # TODO Fenster 2, nach dem Neuklemmen
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    referenz_strom: 1.0
+    bemerkung: "Montage-Check, Klemmung 2"
+  - von: ""                        # TODO Fenster 3, nochmal neu geklemmt
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    referenz_strom: 1.0
+    bemerkung: "Montage-Check, Klemmung 3"

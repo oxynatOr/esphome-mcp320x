@@ -1,0 +1,249 @@
+# ============================================================
+# Die Abweichung als Sensor - damit sie eine Geschichte bekommt
+# ============================================================
+# Die Tabelle im Dashboard rechnet aus dem AKTUELLEN Zustand. Sie kann
+# nicht in den Verlauf sehen, weil Jinja in Home Assistant keine
+# Verlaufsabfrage kennt - ein Datumswaehler daneben haette nichts zu
+# lesen.
+#
+# Also andersherum: die Abweichung einmal taeglich als Zahl ablegen.
+# Dann fuehrt Home Assistant selbst die Langzeitstatistik, und jede
+# `statistics-graph`-Karte hat den Zeitraumwaehler ab Werk - Woche,
+# Monat, beliebiger Ausschnitt.
+#
+# ------------------------------------------------------------
+# EINFUEGEN
+# ------------------------------------------------------------
+# In die `configuration.yaml`. Steht dort schon ein `template:`, nur die
+# `- sensor:`-Liste anhaengen, sonst gibt es einen doppelten Schluessel.
+# Danach Entwicklerwerkzeuge -> YAML -> "Template-Entitaeten" neu laden.
+#
+# ------------------------------------------------------------
+# WARUM NUR ABENDS
+# ------------------------------------------------------------
+# Der Quotient zweier Tageszaehler ist morgens Unsinn: bei 0.1 kWh
+# Anzeige des Wechselrichters sind +-0.05 kWh schon +-50 %. Erst wenn
+# beide Zaehler stehen, ist das Verhaeltnis das Urteil ueber den Tag.
+#
+# Deshalb liefert der Sensor NUR zwischen 22:00 und Mitternacht einen
+# Wert und sonst `unknown`. Die Statistik enthaelt damit genau einen
+# belastbaren Wert je Tag statt eines Tagesmittels, das die Morgenrampe
+# mitschleppt.
+#
+# ------------------------------------------------------------
+# WARUM DIE SUMME UND NICHT JE KANAL
+# ------------------------------------------------------------
+# 8 Varianten x 5 Kanaele waeren 40 Sensoren fuer eine Frage, die
+# EINE Antwort hat: welche Rechnung trifft den Ertrag. Die Summe ueber
+# die vier Kanaele mit Referenz ist die robustere Groesse - ein
+# einzelner Wechselrichter, der eine Stunde offline ist, kippt sie
+# nicht.
+#
+# CH1 fehlt auf BEIDEN Seiten: kein Referenzgeraet, also auch kein
+# Zaehler in der Summe. Sonst verglichen wir fuenf Kanaele gegen vier.
+# ============================================================
+
+template:
+  - sensor:
+      - name: "Filtertest Abweichung quad_fit"
+        unique_id: filtertest_abw_quad_fit
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_quad_fit_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+      - name: "Filtertest Abweichung quad_auto"
+        unique_id: filtertest_abw_quad_auto
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_quad_auto_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+      - name: "Filtertest Abweichung quad_ohne_marge"
+        unique_id: filtertest_abw_quad_ohne_marge
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_quad_ohne_marge_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+      - name: "Filtertest Abweichung linear_fit"
+        unique_id: filtertest_abw_linear_fit
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_linear_fit_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+      - name: "Filtertest Abweichung linear_nacht"
+        unique_id: filtertest_abw_linear_nacht
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_linear_nacht_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+      - name: "Filtertest Abweichung quad_nacht"
+        unique_id: filtertest_abw_quad_nacht
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_quad_nacht_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+      - name: "Filtertest Abweichung totzone"
+        unique_id: filtertest_abw_totzone
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_totzone_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+      - name: "Filtertest Abweichung roh"
+        unique_id: filtertest_abw_roh
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ch = [0, 2, 3, 5] %}
+          {% set wr = {0: 'sensor.gartenhaus_m2000_today_production',
+                       2: 'sensor.scheune2_m1600_today_production',
+                       3: 'sensor.scheune3_m1600_today_production',
+                       5: 'sensor.scheune4_m1600_today_production'} %}
+          {% if now().hour < 22 %}
+            {{ none }}
+          {% else %}
+            {% set ns = namespace(v=0.0, r=0.0) %}
+            {% for c in ch %}
+              {% set ns.v = ns.v + (states('sensor.wechselrichter_ch_' ~ c ~ '_test_roh_kwh') | float(0)) %}
+              {% set ns.r = ns.r + (states(wr[c]) | float(0)) %}
+            {% endfor %}
+            {{ none if ns.r < 1.0 else ((ns.v / ns.r - 1) * 100) | round(2) }}
+          {% endif %}
+
+# ============================================================
+# Und so sieht man sie an
+# ============================================================
+# DER DATUMSWAEHLER steckt im Verlauf (linke Leiste -> Verlauf):
+# dort Zeitraum waehlen und die acht Entitaeten eintragen. Das ist
+# der Picker, den du gesucht hast - er kommt mit Home Assistant,
+# sobald die Werte ueberhaupt in der Statistik stehen.
+#
+# Fuer das Dashboard eher diese Karte: ein Punkt je Tag und
+# Variante, 30 Tage nebeneinander. Wer flach bei 0 laeuft, gewinnt -
+# nicht wer einmal trifft.
+#
+#   - type: statistics-graph
+#     title: Abweichung zum Wechselrichter [%] - je Tag
+#     chart_type: line
+#     period: day
+#     days_to_show: 30
+#     stat_types:
+#       - mean
+#     entities:
+#       - sensor.filtertest_abweichung_quad_fit
+#       - sensor.filtertest_abweichung_quad_auto
+#       - sensor.filtertest_abweichung_quad_ohne_marge
+#       - sensor.filtertest_abweichung_linear_fit
+#       - sensor.filtertest_abweichung_linear_nacht
+#       - sensor.filtertest_abweichung_quad_nacht
+#       - sensor.filtertest_abweichung_totzone
+#       - sensor.filtertest_abweichung_roh
+#
+# `mean` ueber den Tag ist hier der Tageswert selbst: der Sensor
+# liefert nur ab 22 Uhr etwas, also gibt es nichts zu mitteln.
+#
+# Die erste Zahl kommt heute um 22 Uhr. Vorher ist die Karte leer,
+# und das ist richtig so.

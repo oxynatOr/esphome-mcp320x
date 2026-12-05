@@ -1,0 +1,808 @@
+# ============================================================
+# Eight CT channels on one MCP3208 - device YAML
+#
+# The hub creates the ADC sampler and the ct_clamp for each channel
+# and enters them into the sequencer. The package mcp3208-ct-x.yaml only
+# attaches power, daily energy and status on top.
+#
+# Trimmed to the essentials - wifi, api, ota and diagnostics belong
+# here too, of course.
+# ============================================================
+
+substitutions:
+  mct_device_id: "pv_energy_monitor"
+  # Der Zaehler schlaeft nicht - anders als ein Wechselrichter. Siehe den
+  # Kommentar am Sensor weiter unten.
+  mct_voltage_sensor: "grid_voltage_l1"
+  mct_mains_voltage: "230.0"
+  # Sequencer cycle time. The package's status sensor keeps polling at the
+  # same rate as a heartbeat; power and the status text are published with
+  # each measurement (on_value on the channel), not from that poll.
+  #
+  # 8 channels x 450 ms = 3.6 s of measuring per cycle, so 24 % of the
+  # wall clock at 15 s. The component warns above 25 %. A six-channel
+  # build lands at 18 %.
+  # 30 s statt 15 s, solange der Filtervergleich laeuft: elf Slots
+  # (sechs Kanaele + fuenf Zwillinge) x 450 ms sind 4.95 s Burst. Bei
+  # 15 s waeren das 33 % und die Komponente warnte; bei 30 s sind es
+  # 16.5 %, also weniger als die 18 % von vorher.
+  #
+  # Die Kennlinie bleibt davon unberuehrt. sequencer.update_interval ist
+  # laut der Freeze-Tabelle in KALIBRIERUNG.md unkritisch, solange es
+  # >= Kanaele x slot bleibt - eingefroren sind sample_duration, slot,
+  # data_rate und reference_voltage, und die aendern sich nicht.
+  #
+  # Nach dem Vergleich zurueck auf 15s, wenn die Zwillinge rausfliegen.
+  mct_updateinterval: "30s"
+
+  # ---- Only for a Nullmessung: record unchanged states too ----
+  # Home Assistant's recorder stores state CHANGES. On the sequencer a
+  # fitted clamp damps the mains hum below one ADC LSB, so every sample
+  # in the window lands on the same code and the RMS is exactly 0.000 -
+  # constant, therefore a single row in the history export however long
+  # the window is. Measured 2026-09-26: the whole "clamp fitted" window
+  # produced one row per channel, and the report could not determine
+  # connected_max.
+  #
+  # "true" makes Home Assistant write every publish, unchanged or not,
+  # which is what the clamp-fitted band needs. Set it back to "false"
+  # afterwards - eight channels every 15 s grow the recorder database for
+  # no benefit outside that measurement.
+  mct_force_update: "false"
+
+  # ---- Overrides for mcp3208-ct-x.yaml's own defaults ----
+  # Set once here, device-wide - these do not need passing to each
+  # include below. A var on an include would beat this block in turn.
+  #
+  # The dead band. Power and daily energy are 0 unless the status code is 2,
+  # and the code is 2 only above connected_max - so connected_max is also
+  # the threshold above which any power is reported at all. A fitted clamp
+  # with no current reads exactly zero, which is what makes a threshold this
+  # small exact; an open input picks up mains hum and does NOT (see "The
+  # dead band" below the sensors, and the header of mcp3208-ct-x.yaml).
+  #
+  # THE UNIT FOLLOWS THE CHANNEL. connected_max bites inside the status
+  # template, downstream of the channel's filters - Vrms while a channel
+  # is uncalibrated, AMPERES once calibrate_linear is on it. Getting that
+  # wrong is what broke the readout on 2026-09-27: a Vrms pair left on a
+  # calibrated channel is about fourteen times too low, and every open
+  # input reads as a real load.
+  #
+  # Every channel here is calibrated and carries its own value as a var
+  # on its include, computed as cal_b + 0.010 by cal_from_csv.py. Nothing
+  # reads the fallback below; it is the Vrms value for a channel that
+  # gets switched on before it is calibrated.
+  connected_max: "0.0055"    # up to here: clamp fitted, idle  -> code 1
+                             # above: current flowing          -> code 2
+
+  # The status labels default to English in the package. Translate them
+  # here - this device runs German. Any other language works the same way.
+  #
+  # status_text_0 is currently unreachable: code 0 means "no clamp", and
+  # that cannot be told from a small load on the calibrated value. See
+  # the block above the packages: key.
+  status_text_0: "Abgesteckt"
+  status_text_1: "Verbunden (Inaktiv)"
+  status_text_2: "Aktiv"
+
+  # The numeric code behind them (ctN_status_code) does not change with
+  # the language - use it for automations.
+  #
+  # Exposed on purpose (2026-09-27): the code is what decides whether
+  # power is published at all, so while the thresholds are being settled
+  # it has to be visible. Without it a channel showing power while its
+  # current sits at the idle value cannot be told apart from a stale
+  # entity. Set it back to "true" once the readings are trusted.
+  status_code_internal: "false"
+
+esphome:
+  name: pve-energy-monitor
+  friendly_name: PVe Energy Monitor
+  devices:
+    - id: pv_energy_monitor
+      name: "Solar Hub"
+      relation: via
+
+esp32:
+  board: seeed_xiao_esp32c5
+  variant: esp32c5
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+logger:
+  logs:
+    ct_clamp: DEBUG
+    mcp320x: DEBUG          # hub: dump_config, sequencer, settling
+    mcp320x.sensor: DEBUG   # individual channels
+
+api:
+
+time:
+  - platform: sntp          # total_daily_energy needs this
+    id: sntp_time
+    timezone: Europe/Berlin
+
+external_components:
+  - source:
+      type: local
+      path: custom_components
+    components: [mcp320x]
+
+spi:
+  - id: spi_bus
+    clk_pin: GPIO8          # D8  -> MCP pin 13 (CLK)
+    mosi_pin: GPIO10        # D10 -> MCP pin 11 (Din)
+    miso_pin: GPIO9         # D9  -> MCP pin 12 (Dout)
+    interface: hardware
+
+mcp320x:
+  - id: adc_hub
+    model: MCP3208
+    cs_pin: GPIO1           # D0  -> MCP pin 10 (CS/SHDN)
+    reference_voltage: 3.3V
+    data_rate: 1MHz         # 2 MHz only applies from VDD = 5 V; at 3.3 V
+                            # the interpolated limit is around 1.2 MHz
+
+    # Default, spelled out because sample_duration below is chosen for it:
+    # 400 ms is 20 whole periods at 50 Hz. On a 60 Hz grid it would be
+    # 24 periods and the component would say so.
+    mains_frequency: 50Hz
+
+    # Optional diagnostic: conversions in the leanest slot of each round.
+    # The expected rate is a calculation, this is what the hardware managed
+    # - and the two parting company is worth seeing. Watch it after any
+    # change to slot, sample_duration or data_rate, because a calibration
+    # is only valid at the rate it was taken at.
+    samples_per_window:
+      name: "ADC samples per window"
+      device_id: ${mct_device_id}
+
+    # Let the mid rail settle: C4 (10uF) against a 5k divider impedance,
+    # tau = 50 ms. Nothing is measured until then, instead of producing
+    # readings and discarding them again. Replaces globals: adc_ready,
+    # the on_boot block and the ready gate in every channel.
+    settle_time: 3s
+
+    sequencer:
+      slot: 450ms                              # >= sample_duration
+      update_interval: ${mct_updateinterval}   # burst: measure for
+                                               # 8 * 450 ms, then idle
+
+    defaults:
+      # 20 mains cycles at 50 Hz. Whole periods matter: a leftover
+      # part-cycle keeps the DC offset from averaging out and skews the
+      # RMS. Doubling it from 200 ms roughly halves the residual offset
+      # that leaks through, and takes the random error from ~2.4 % to
+      # ~1.7 % (N = 8800 SPS x 0.4 s = 3520, error ~ 1/sqrt(N)).
+      #
+      # CHANGING THIS INVALIDATES THE CALIBRATION BELOW. The sample rate
+      # feeds into the reading (r = -0.946, BENCHMARK.md), so the fit and
+      # both thresholds have to be re-measured at the new window.
+      sample_duration: 400ms
+      accuracy_decimals: 3     # amperes on 0-5, Vrms on 6-7
+      device_id: ${mct_device_id}
+
+    channels:
+      # Channels 0-5 calibrated 2026-09-26, see
+      # kalibrierungen/__2026-09-26__/. Two points on the fitted line -
+      # the value at 0 Vrms and at 1 Vrms - pin it exactly without
+      # carrying the raw measurement points into the binary. Channels 6
+      # and 7 are not fitted and still read Vrms.
+      #
+      # Whatever a channel carries beyond channel/id/name - force_update
+      # here - must be repeated when pasting an emitted block over this
+      # list, or it is dropped. cal_from_csv.py copies the keys listed
+      # under ausgabe.kanal_extra in the job file.
+      #
+      # A noise floor filter is neither needed nor wanted here: power
+      # and energy are already 0 unless the status says "active", and a
+      # flattening filter would collapse the "connected, idle" and
+      # "no clamp" bands onto 0 and destroy the plug detection.
+      # calibrate_linear is fine - it only moves the bands into amperes.
+      #
+      # ONE filter is there on purpose: the reactive current of the inverter
+      # (the lambda after calibrate_linear, a different thing from a noise
+      # floor). A grid-tied inverter draws current through its grid filter
+      # capacitors that carries no power. The clamp measures it correctly - it
+      # is real current - but it is not yield, and it stands 90 degrees from
+      # the feed-in current, so it adds in quadrature and comes out the same
+      # way: sqrt(I^2 - I0^2).
+      #
+      # ============================================================
+      # THE I0 BELOW ARE FITTED, NOT MEASURED. Read this before trusting them.
+      # ============================================================
+      #
+      # Measured at night, with the inverters asleep, I0 is 0.26-0.27 A
+      # (ruhestrom.py, nights of 2026-10-14/15, ~4500 samples per channel,
+      # drifting 1-2.5 % from night to night). Those values ARE measurements,
+      # and they do what they were meant to do: since the filter went live on
+      # 2026-10-16 19:19 every channel reads exactly 0 all night.
+      #
+      # They are also wrong for the day. Compared against the inverters' own
+      # current on 2026-10-17/18, the night value leaves a residue that costs
+      # +3.6 to +21 % on the daily yield - 200 to 400 Wh per channel per day,
+      # ADDITIVE, so the percentage gets worse the less the plant produces.
+      # The reactive current is not constant: asleep it is 0.27 A, running at
+      # low output it is roughly twice that. A single clamp cannot tell the
+      # two apart, because that needs the phase and this build measures only
+      # RMS current.
+      #
+      # So the values below are the I0 that makes the DAILY TOTAL match the
+      # inverter, searched per channel over 2026-10-17 and 18:
+      #
+      #   ch 0  0.41   night 0.2626   fit 0.389 / 0.439   +3.6 % -> -1.0 %
+      #   ch 2  0.44   night 0.2732   fit 0.445 / 0.438  +10.0 % -> +0.3 %
+      #   ch 3  0.53   night 0.2693   fit 0.521 / 0.537  +16.6 % -> -0.8 %
+      #   ch 5  0.53   night 0.2713   fit 0.533 / 0.529  +18.3 % -> +0.3 %
+      #   ch 1  0.53   night 0.2617   inherited, checked 2026-11-09, see below
+      #
+      # CH0 was fitted AGAIN on 2026-11-02, over 13 days (2026-10-20..11-01)
+      # against the daily counter: 0.41 -> 0.46. The first fit held on the new
+      # days, but on the dull ones (22.10, 23.10, 01.11) CH0 read 7-14 % high
+      # every time, and 0.46 improves BOTH weeks out of sample (week 2: 2.8 ->
+      # 2.2 %, week 1: 4.9 -> 3.5 %). The reactive current of this inverter in
+      # the shoulder was measured at 0.47-0.52 A, which fits. CH2 shows the
+      # same dull-day pattern, but a constant I0 only trades dull days for
+      # sunny ones there (0.51 helps the first, hurts the second), so it stays
+      # at 0.44. CH3 and CH5 hold at 0.53.
+      #
+      # Above 0.8 A clamp and inverter already agreed to within a few percent
+      # before any of this - the 2026-09-26 curve is sound and is not what is
+      # being corrected here. The error sat entirely in the shoulder, between
+      # 0.1 and 0.8 A.
+      #
+      # What this costs: the dead band grows from 30-32 W to 37-45 W per
+      # channel. The fit balances that loss against the over-reading, which is
+      # why I0 and the margin belong together - change one and the other no
+      # longer fits.
+      #
+      # CH1 was INHERITED from ch 3/5 until 2026-11: its WiFi module was dead,
+      # so the inverter reported nothing to compare against. The new module
+      # runs since early November, and on 2026-11-09 CH1 was fitted for the
+      # first time, over 3-8 November against scheune1_m1600. The inherited
+      # 0.53 turned out to be the optimum anyway (best 0.52 with the margin,
+      # 0.53 without; mean daily error 4.6 %), so it stays.
+      #
+      # What changed is the MARGIN: it is gone on CH1. With I0 = 0.53 the
+      # night (0.26 A) and the idle of a running inverter (0.42 A) both sit far
+      # below I0, so they read 0 anyway, and the margin only cut the dawn and
+      # dusk tails: it stepped the output from 0 to about 49 W and swallowed
+      # what the inverter delivered below that. On the dull 8 November that was
+      # -8.7 % with the margin and -2.8 % without. This is the variant
+      # quad_ohne_marge. Six days with 0.7-2.5 kWh each, and the counter
+      # rounds to 0.1 kWh, so treat it as a first result, not a proven one.
+      #
+      # Unexplained: CH1 reads 5-7 % high on normal days at ANY I0, which the
+      # other channels do not. Not an I0 problem; the slope of its calibration
+      # or the new reference are the suspects.
+      #
+      # EXPECT THIS TO DRIFT. The filter is capacitive, so the current follows
+      # the mains voltage, and two days in October say nothing about January.
+      # Re-check against the inverters after a season, and after replacing an
+      # inverter FIT I0 AGAIN against its daily counter (ha_verlauf.py, then
+      # vergleich.py) - do not type in the night value.
+      #
+      # DO NOT PUT THE NIGHT VALUE INTO I0. ruhestrom.py reports it (0.26-0.28 A,
+      # the inverter asleep), and it is tempting because it is MEASURED. But the
+      # reactive current of a RUNNING inverter is higher (0.42 A at 0 W, and it
+      # grows with the load), so subtracting the night value leaves the
+      # difference in the reading. That is the variant quad_nacht. Over
+      # 2026-10-20..25 it read 10.6 / 16.5 / 24.9 / 26.8 % high on CH0/2/3/5,
+      # against 2.3 / 3.4 / 1.9 / 2.0 % for the fitted values below. On
+      # 2026-10-24 the night values were entered by mistake in the device
+      # config, and Energy Today then ran high by about the quad_nacht figures.
+      #
+      # The night value has one legitimate use: it is what quad_auto learns
+      # from, in mcp3208-ct-filtertest.yaml, scaled by i0_faktor.
+      #
+      # I0 belongs to the INVERTER, not to the channel - if clamps are
+      # swapped, the values move with the cable. CH3's plug sat in the jack of
+      # CH4 until 2026-10-15 10:52.
+      #
+      # BENCHMARK.md recommends commenting unpopulated channels out -
+      # an open input contributes nothing but interference and still
+      # costs a slot. All eight are kept here so the example is
+      # complete; drop the ones you have not fitted.
+      #
+      # Status and power follow the measurement (on_value on each channel
+      # below), so a change shows up within one sequencer cycle, 15 s here.
+      # channel 0: calibrated 2026-09-26, through the origin, n=10, R2=0.9999, RMSE 0.0487 A, 0.7 %, worst relative error 3.3 %, curvature flagged in the report
+      - channel: 0
+        id: ct0_current
+        name: "CH 0 Current"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1915
+          # Reactive current of this inverter - FITTED, not measured.
+          # fitted 2026-10-17/18 against gartenhaus_m2000 (night was 0.2626),
+          # re-fitted 2026-11-02 over 13 days: 0.41 -> 0.46
+          # The margin belongs with it: it is what the night noise of
+          # this channel needs (7 x its own sigma), and the fit was done
+          # with it in place. Change one and re-do the other.
+          - lambda: |-
+              const float i0 = 0.4600f;
+              if (x <= i0 + 0.0302f) return 0.0f;
+              return sqrtf(x * x - i0 * i0);
+        on_value:
+          # Publish status and power with THIS measurement, instead
+          # of letting their own poller pick up whatever is current
+          # when it next fires. See mcp3208-ct-x.yaml, "Timing".
+          - component.update: ct0_status_code
+      # --- Zwilling fuer den Filtervergleich (2026-10-18) ---
+      # Derselbe physische Eingang, aber NUR calibrate_linear und sonst
+      # nichts: der kalibrierte, unkorrigierte Strom. Die sieben
+      # Varianten in mcp3208-ct-filtertest.yaml rechnen alle aus diesem
+      # einen Wert, damit jeder Unterschied die Rechnung ist und nicht
+      # die Messung.
+      #
+      # Kostet einen Sequencer-Slot. Mit zwei Zwillingen sind es 8 x
+      # 450 ms = 3.6 s von 15 s, also 24 % - die Komponente warnt ab 25 %.
+      # Nach der Entscheidung wieder entfernen.
+      - channel: 0
+        id: ct0_kal
+        name: "CH 0 kalibriert roh"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1915
+      # channel 1: calibrated 2026-09-26, through the origin, n=10, R2=0.9999, RMSE 0.0403 A, 0.6 %, worst relative error 2.2 %, curvature flagged in the report
+      - channel: 1
+        id: ct1_current
+        name: "CH 1 Current"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1348
+          # Reactive current of this inverter - FITTED, not measured.
+          # Inherited from ch 3/5, checked against scheune1_m1600 on
+          # 2026-11-09 (night was 0.2617). NO MARGIN on this channel: with
+          # I0 = 0.53 the night and the idle both read 0 anyway, and the
+          # margin only cut the dawn and dusk tails. See the block above.
+          - lambda: |-
+              const float i0 = 0.5300f;
+              if (x <= i0) return 0.0f;
+              return sqrtf(x * x - i0 * i0);
+        on_value:
+          # Publish status and power with THIS measurement, instead
+          # of letting their own poller pick up whatever is current
+          # when it next fires. See mcp3208-ct-x.yaml, "Timing".
+          - component.update: ct1_status_code
+      # Zwilling fuer den Filtervergleich - siehe CH0.
+      - channel: 1
+        id: ct1_kal
+        name: "CH 1 kalibriert roh"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1348
+      # channel 2: calibrated 2026-09-26, through the origin, n=10, R2=0.9999, RMSE 0.0419 A, 0.6 %, worst relative error 2.5 %, curvature flagged in the report
+      - channel: 2
+        id: ct2_current
+        name: "CH 2 Current"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1320
+          # Reactive current of this inverter - FITTED, not measured.
+          # fitted 2026-10-17/18 against scheune2_m1600 (night was 0.2732)
+          # The margin belongs with it: it is what the night noise of
+          # this channel needs (7 x its own sigma), and the fit was done
+          # with it in place. Change one and re-do the other.
+          - lambda: |-
+              const float i0 = 0.4400f;
+              if (x <= i0 + 0.0311f) return 0.0f;
+              return sqrtf(x * x - i0 * i0);
+        on_value:
+          # Publish status and power with THIS measurement, instead
+          # of letting their own poller pick up whatever is current
+          # when it next fires. See mcp3208-ct-x.yaml, "Timing".
+          - component.update: ct2_status_code
+      # Zwilling fuer den Filtervergleich - siehe CH0.
+      - channel: 2
+        id: ct2_kal
+        name: "CH 2 kalibriert roh"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1320
+      # channel 3: calibrated 2026-09-26, through the origin, n=10, R2=0.9998, RMSE 0.0683 A, 1.0 %, worst relative error 4.4 %, curvature flagged in the report
+      - channel: 3
+        id: ct3_current
+        name: "CH 3 Current"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.3893
+          # Reactive current of this inverter - FITTED, not measured.
+          # fitted 2026-10-17/18 against scheune3_m1600 (night was 0.2693)
+          # The margin belongs with it: it is what the night noise of
+          # this channel needs (7 x its own sigma), and the fit was done
+          # with it in place. Change one and re-do the other.
+          - lambda: |-
+              const float i0 = 0.5300f;
+              if (x <= i0 + 0.0326f) return 0.0f;
+              return sqrtf(x * x - i0 * i0);
+        on_value:
+          # Publish status and power with THIS measurement, instead
+          # of letting their own poller pick up whatever is current
+          # when it next fires. See mcp3208-ct-x.yaml, "Timing".
+          - component.update: ct3_status_code
+      # Zwilling fuer den Filtervergleich - siehe CH0.
+      - channel: 3
+        id: ct3_kal
+        name: "CH 3 kalibriert roh"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.3893
+      # channel 4: calibrated 2026-09-26, through the origin, n=10, R2=0.9999, RMSE 0.0370 A, 0.5 %, worst relative error 2.3 %, curvature flagged in the report
+      - channel: 4
+        id: ct4_current
+        name: "CH 4 Current"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1723
+          # No inverter on this channel since the plugs of CH3/CH4 were put back on
+          # 2026-10-15 (it reads exactly 0): no idle-current filter until one is
+          # connected - then measure I0 over a night with ruhestrom.py.
+        on_value:
+          # Publish status and power with THIS measurement, instead
+          # of letting their own poller pick up whatever is current
+          # when it next fires. See mcp3208-ct-x.yaml, "Timing".
+          - component.update: ct4_status_code
+      # channel 5: calibrated 2026-09-26, through the origin, n=10, R2=0.9999, RMSE 0.0382 A, 0.5 %, worst relative error 2.3 %, curvature flagged in the report
+      - channel: 5
+        id: ct5_current
+        name: "CH 5 Current"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1490
+          # Reactive current of this inverter - FITTED, not measured.
+          # fitted 2026-10-17/18 against scheune4_m1600 (night was 0.2713)
+          # The margin belongs with it: it is what the night noise of
+          # this channel needs (7 x its own sigma), and the fit was done
+          # with it in place. Change one and re-do the other.
+          - lambda: |-
+              const float i0 = 0.5300f;
+              if (x <= i0 + 0.0345f) return 0.0f;
+              return sqrtf(x * x - i0 * i0);
+        on_value:
+          # Publish status and power with THIS measurement, instead
+          # of letting their own poller pick up whatever is current
+          # when it next fires. See mcp3208-ct-x.yaml, "Timing".
+          - component.update: ct5_status_code
+      # --- Zwilling fuer den Filtervergleich (2026-10-18) ---
+      # Derselbe physische Eingang, aber NUR calibrate_linear und sonst
+      # nichts: der kalibrierte, unkorrigierte Strom. Die sieben
+      # Varianten in mcp3208-ct-filtertest.yaml rechnen alle aus diesem
+      # einen Wert, damit jeder Unterschied die Rechnung ist und nicht
+      # die Messung.
+      #
+      # Kostet einen Sequencer-Slot. Mit zwei Zwillingen sind es 8 x
+      # 450 ms = 3.6 s von 15 s, also 24 % - die Komponente warnt ab 25 %.
+      # Nach der Entscheidung wieder entfernen.
+      - channel: 5
+        id: ct5_kal
+        name: "CH 5 kalibriert roh"
+        force_update: "${mct_force_update}"
+        filters:
+          - calibrate_linear:
+              - 0.0 -> 0.0000
+              - 1.0 -> 21.1490
+      # Unpopulated 2026-09-27 - an open input contributes nothing
+      # but pickup and still costs a sequencer slot. Re-enable this
+      # line AND ct_ch6 under packages: together; the package
+      # attaches to ct6_current and fails with "Couldn't find ID"
+      # if only one of the two comes back.
+      # - {channel: 6, id: ct6_current, name: "CH 6 Current", force_update: "${mct_force_update}"}
+      # Unpopulated 2026-09-27 - an open input contributes nothing
+      # but pickup and still costs a sequencer slot. Re-enable this
+      # line AND ct_ch7 under packages: together; the package
+      # attaches to ct7_current and fails with "Couldn't find ID"
+      # if only one of the two comes back.
+      # - {channel: 7, id: ct7_current, name: "CH 7 Current", force_update: "${mct_force_update}"}
+
+sensor:
+  # Mains voltage from the SMART METER, not from an inverter (2026-10-20).
+  #
+  # The inverters were the obvious source and the wrong one: they sleep
+  # after dark, their sensor then reads 'unavailable', and power falls back
+  # to ${mct_mains_voltage}. That fallback never cost anything in operation
+  # - no sun, no yield - but it is a guess, and it guesses 230 V where this
+  # grid actually sits near 239 V.
+  #
+  # The meter does not sleep. The fallback therefore stops being the normal
+  # night-time state and goes back to what it should be: an emergency value
+  # for when Home Assistant itself is unreachable.
+  #
+  # NOT used as a gate. It would be tempting to treat "voltage unavailable"
+  # as "nothing is being produced" and multiply by zero - but then every
+  # WiFi hiccup silently zeroes real yield, and the daily counter cannot
+  # give it back. CH1 is the standing proof: its WiFi module is dead, the
+  # inverter runs, and anything keyed to its telemetry would read zero
+  # around the clock while it produces 0.87 kWh a day. The clamps exist to
+  # be independent of that telemetry.
+  #
+  # L1 is the phase the clamps sit on - confirmed 2026-10-20. Only the
+  # magnitude is used here (apparent power, I x U), so a neighbouring phase
+  # would have been within a volt or two anyway; but a measurement should
+  # not carry an assumption it can avoid.
+  - platform: homeassistant
+    id: grid_voltage_l1
+    entity_id: sensor.smartmeter_monitor_l1_voltage
+    internal: true
+    filters:
+      - heartbeat: 15min     # MUST be longer than the source's own
+                             # update interval
+      - clamp:               # catches 0 values on dropouts
+          min_value: 200
+          max_value: 260
+          ignore_out_of_range: true
+
+# ------------------------------------------------------------
+# The dead band, and why detach detection is off (2026-09-27)
+# ------------------------------------------------------------
+# The status code cannot be switched off on its own - power and daily
+# energy are gated on it reading 2, so it is also the dead band that
+# keeps idle noise out of total_daily_energy. Without it every idle
+# channel would bank roughly 0.05 A x 230 V around the clock.
+#
+# What decides it is connected_max, and it comes out of the CALIBRATION
+# rather than a measurement of its own:
+#
+#   a fitted clamp with no current reads exactly 0.000 Vrms
+#     -> calibrate_linear maps that onto exactly cal_b
+#     -> connected_max = cal_b + 0.010 separates it from anything else
+#
+# The curve goes through the origin (durch_ursprung, see the report), so
+# cal_b is 0 and this is 0.010 A on every channel - one number rather
+# than six. An idle fitted clamp reads exactly 0.0 A, which is also what
+# it physically draws.
+#
+# Verified against the device on 2026-09-27, while the fit still had a
+# free intercept: CH0 read 0.073700 A at cal_b 0.0737, CH2 0.049700 at
+# 0.0497, CH4 0.036600 at 0.0366, CH5 0.043800 at 0.0438. Exact on every
+# channel - that is what makes the test exact rather than a threshold on
+# a noisy value, so no averaging window is needed and the decision lands
+# on the first poll.
+#
+#   code 1  <= connected_max   clamp fitted, idle   power gated to 0
+#   code 2  >  connected_max   current flowing      power published
+#   code 0                     not emitted, see below
+#
+# WHAT THIS GIVES UP: an open input picks up 0.008 - 0.011 Vrms of mains
+# hum, which is above connected_max, so a pulled clamp reports phantom
+# power instead of announcing itself. That is a trade, not an oversight:
+# a small real load sits in the same place (0.275 A is 0.012 Vrms, right
+# next to an open input's 0.011), so detection and resolution at the
+# bottom are the same measurement. An unpopulated channel therefore
+# belongs commented out in the hub's channels: list - 6 and 7 are.
+#
+# To get detection back, give the status an uncalibrated twin to read
+# (status_source_suffix in mcp3208-ct-x.yaml). On the raw value the two
+# idle states do separate, at the cost of one sequencer slot per
+# channel. cal_from_csv.py prints the Vrms thresholds for that case.
+packages:
+  ct_ch0: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "0"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      # Where the dead band ends. The fit goes through the origin,
+      # so an idle fitted clamp reads exactly 0.0 A and this is the
+      # same number on every channel - see the block above.
+      connected_max: "0.0100"
+  ct_ch1: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "1"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      # Where the dead band ends. The fit goes through the origin,
+      # so an idle fitted clamp reads exactly 0.0 A and this is the
+      # same number on every channel - see the block above.
+      connected_max: "0.0100"
+  ct_ch2: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "2"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      # Where the dead band ends. The fit goes through the origin,
+      # so an idle fitted clamp reads exactly 0.0 A and this is the
+      # same number on every channel - see the block above.
+      connected_max: "0.0100"
+  ct_ch3: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "3"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      # Where the dead band ends. The fit goes through the origin,
+      # so an idle fitted clamp reads exactly 0.0 A and this is the
+      # same number on every channel - see the block above.
+      connected_max: "0.0100"
+  ct_ch4: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "4"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      # Where the dead band ends. The fit goes through the origin,
+      # so an idle fitted clamp reads exactly 0.0 A and this is the
+      # same number on every channel - see the block above.
+      connected_max: "0.0100"
+  ct_ch5: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "5"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      # Where the dead band ends. The fit goes through the origin,
+      # so an idle fitted clamp reads exactly 0.0 A and this is the
+      # same number on every channel - see the block above.
+      connected_max: "0.0100"
+
+  # ------------------------------------------------------------
+  # Filtervergleich auf CH0 und CH5 (2026-10-18, befristet)
+  # ------------------------------------------------------------
+  # Sieben Korrekturen auf demselben Messwert, damit die Frage
+  # 'quadratisch oder linear oder nur eine Schwelle' GEMESSEN statt
+  # hergeleitet wird. CH5 war mit +18.3 % der schlechteste Kanal, CH0 mit
+  # +3.6 % der beste und ein anderes Wechselrichtermodell - zusammen zeigen
+  # sie, ob ein Gewinner allgemein gilt.
+  #
+  # Die Parameter sind alle nach DERSELBEN Methode gefittet (bester Wert
+  # fuer den Tagesertrag, 17./18.10.), sonst vergliche der Test die
+  # Rechnung und den Parameter in einem.
+  #
+  # voltage_sensor_id MUSS je Kanal dieselbe sein wie oben bei ct_chN.
+  # Hat jeder Wechselrichter seinen eigenen Spannungssensor, steckte
+  # sonst ein zweiter Unterschied im Vergleich, den niemand sucht - und
+  # er faellt nicht auf, weil beide Zahlen plausibel aussehen.
+  #
+  # CH4 bleibt aussen vor: dort haengt kein Wechselrichter, der Zwilling
+  # laese durchgehend 0 und kostete nur einen Slot.
+  #
+  # Nach der Entscheidung: diesen Block, die fuenf Zwillingskanaele oben
+  # und mcp3208-ct-filtertest.yaml wieder entfernen.
+  ct_test0: !include
+    file: usr/projects/mcp3208-ct-filtertest.yaml
+    vars:
+      ch_id: "0"
+      quelle: "ct0_kal"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      i0_nacht: "0.2626"
+      i0_fit: "0.4600"        # was 0.4100 until 2026-11-02
+      i0_faktor: "1.752"      # 0.4600 / 0.2626
+      marge: "0.0302"
+      lin_fit: "0.1950"
+      tot_schwelle: "0.6600"
+  ct_test1: !include
+    file: usr/projects/mcp3208-ct-filtertest.yaml
+    vars:
+      ch_id: "1"
+      quelle: "ct1_kal"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      # CH1 hat seit November ein Referenzgeraet (neues WLAN-Modul). i0_fit
+      # wurde am 2026-11-09 geprueft und bleibt bei 0.53. lin_fit und
+      # tot_schwelle sind weiter von CH3/CH5 geerbt, nicht gefittet -
+      # totzone bricht deshalb bei CH1 ein (-16 % im Mittel, Woche
+      # 2.-8.11.). marge bleibt hier, damit quad_fit (mit Marge) und
+      # quad_ohne_marge nebeneinander laufen: der produktive Kanal
+      # entspricht jetzt quad_ohne_marge.
+      i0_nacht: "0.2617"
+      i0_fit: "0.5300"
+      i0_faktor: "2.025"      # 0.5300 / 0.2617
+      marge: "0.0391"
+      lin_fit: "0.2440"
+      tot_schwelle: "0.7660"
+  ct_test2: !include
+    file: usr/projects/mcp3208-ct-filtertest.yaml
+    vars:
+      ch_id: "2"
+      quelle: "ct2_kal"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      i0_nacht: "0.2732"
+      i0_fit: "0.4400"
+      i0_faktor: "1.611"      # 0.4400 / 0.2732
+      marge: "0.0311"
+      lin_fit: "0.2130"
+      tot_schwelle: "0.6920"
+  ct_test3: !include
+    file: usr/projects/mcp3208-ct-filtertest.yaml
+    vars:
+      ch_id: "3"
+      quelle: "ct3_kal"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      i0_nacht: "0.2693"
+      i0_fit: "0.5300"
+      i0_faktor: "1.968"      # 0.5300 / 0.2693
+      marge: "0.0326"
+      lin_fit: "0.2430"
+      tot_schwelle: "0.7650"
+  ct_test5: !include
+    file: usr/projects/mcp3208-ct-filtertest.yaml
+    vars:
+      ch_id: "5"
+      quelle: "ct5_kal"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      i0_nacht: "0.2713"
+      i0_fit: "0.5300"
+      i0_faktor: "1.954"      # 0.5300 / 0.2713
+      marge: "0.0345"
+      lin_fit: "0.2450"
+      tot_schwelle: "0.7700"
+
+  # Unpopulated 2026-09-27 - see the hub's channels: list. Re-enable
+  # together with channel 6 there, and calibrate before trusting it:
+  # uncalibrated it reports Vrms while calling it amperes.
+  # ct_ch6: !include
+  #   file: usr/projects/mcp3208-ct-x.yaml
+  #   vars:
+  #     name_prefix: "CH"
+  #     ch_id: "6"
+  #     device_id: "${mct_device_id}"
+  #     update_interval: "${mct_updateinterval}"
+  #     voltage_sensor_id: "${mct_voltage_sensor}"
+  #     mains_voltage: "${mct_mains_voltage}"
+  # Unpopulated 2026-09-27 - see the hub's channels: list. Re-enable
+  # together with channel 7 there, and calibrate before trusting it:
+  # uncalibrated it reports Vrms while calling it amperes.
+  # ct_ch7: !include
+  #   file: usr/projects/mcp3208-ct-x.yaml
+  #   vars:
+  #     name_prefix: "CH"
+  #     ch_id: "7"
+  #     device_id: "${mct_device_id}"
+  #     update_interval: "${mct_updateinterval}"
+  #     voltage_sensor_id: "${mct_voltage_sensor}"
+  #     mains_voltage: "${mct_mains_voltage}"

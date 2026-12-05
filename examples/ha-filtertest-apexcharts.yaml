@@ -1,0 +1,314 @@
+# ============================================================
+# Optional: die fuenf Verlaufsdiagramme mit Farben
+#
+# Braucht `apexcharts-card` aus HACS. Die eingebaute `history-graph` kann
+# KEINE Farben vorgeben - sie vergibt sie nach Reihenfolge, deshalb steht
+# der Wechselrichter dort nur an erster Stelle und heisst in Grossbuchstaben.
+#
+# Hier ist er knallrot und fuenf Pixel breit, die Varianten duenn dahinter:
+#
+#   WECHSELRICHTER  rot    #ff1744   5 px   <- die Referenz
+#   quad_fit        blau   #2962ff   2 px
+#   linear_fit      gruen  #00c853   2 px
+#   totzone         orange #ff9100   1 px
+#   roh             grau   #9e9e9e   1 px
+#
+# `group_by: avg / 5min` glaettet die 30-Sekunden-Punkte, sonst ist bei
+# 36 Stunden nichts zu erkennen.
+#
+# ------------------------------------------------------------
+# Einsetzen
+# ------------------------------------------------------------
+# In ha-filtertest-dashboard.yaml die fuenf Karten mit grid-area v0, v1,
+# v2, v3 und v5 durch diese hier ersetzen. Die Flaechennamen bleiben
+# gleich, am Layout aendert sich nichts.
+#
+# Hast du apexcharts-card NICHT, lass die andere Datei wie sie ist - sie
+# funktioniert mit Bordmitteln, nur ohne Farbwahl.
+# ============================================================
+
+- type: custom:apexcharts-card
+  header:
+    show: true
+    show_states: true
+    colorize_states: true
+    title: CH0 · Gartenhaus
+  graph_span: 36h
+  span:
+    end: minute
+  yaxis:
+    - decimals: 0
+      apex_config:
+        title:
+          text: W
+  series:
+    - entity: sensor.gartenhaus_m2000_grid_power
+      name: WECHSELRICHTER
+      color: '#ff1744'
+      stroke_width: 5
+      opacity: 1.0
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_0_test_quad_fit
+      name: quad_fit
+      color: '#2962ff'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_0_test_linear_fit
+      name: linear_fit
+      color: '#00c853'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_0_test_totzone
+      name: totzone
+      color: '#ff9100'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_0_test_roh
+      name: roh
+      color: '#9e9e9e'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+  view_layout:
+    grid-area: v0
+- type: custom:apexcharts-card
+  header:
+    show: true
+    show_states: true
+    colorize_states: true
+    title: CH1 · Scheune 1
+  graph_span: 36h
+  span:
+    end: minute
+  yaxis:
+    - decimals: 0
+      apex_config:
+        title:
+          text: W
+  series:
+    - entity: sensor.scheune1_m1600_grid_power
+      name: WECHSELRICHTER
+      color: '#ff1744'
+      stroke_width: 5
+      opacity: 1.0
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_1_test_quad_fit
+      name: quad_fit
+      color: '#2962ff'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_1_test_linear_fit
+      name: linear_fit
+      color: '#00c853'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_1_test_totzone
+      name: totzone
+      color: '#ff9100'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_1_test_roh
+      name: roh
+      color: '#9e9e9e'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+  view_layout:
+    grid-area: v1
+- type: custom:apexcharts-card
+  header:
+    show: true
+    show_states: true
+    colorize_states: true
+    title: CH2 · Scheune 2
+  graph_span: 36h
+  span:
+    end: minute
+  yaxis:
+    - decimals: 0
+      apex_config:
+        title:
+          text: W
+  series:
+    - entity: sensor.scheune2_m1600_grid_power
+      name: WECHSELRICHTER
+      color: '#ff1744'
+      stroke_width: 5
+      opacity: 1.0
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_2_test_quad_fit
+      name: quad_fit
+      color: '#2962ff'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_2_test_linear_fit
+      name: linear_fit
+      color: '#00c853'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_2_test_totzone
+      name: totzone
+      color: '#ff9100'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_2_test_roh
+      name: roh
+      color: '#9e9e9e'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+  view_layout:
+    grid-area: v2
+- type: custom:apexcharts-card
+  header:
+    show: true
+    show_states: true
+    colorize_states: true
+    title: CH3 · Scheune 3
+  graph_span: 36h
+  span:
+    end: minute
+  yaxis:
+    - decimals: 0
+      apex_config:
+        title:
+          text: W
+  series:
+    - entity: sensor.scheune3_m1600_grid_power
+      name: WECHSELRICHTER
+      color: '#ff1744'
+      stroke_width: 5
+      opacity: 1.0
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_3_test_quad_fit
+      name: quad_fit
+      color: '#2962ff'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_3_test_linear_fit
+      name: linear_fit
+      color: '#00c853'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_3_test_totzone
+      name: totzone
+      color: '#ff9100'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_3_test_roh
+      name: roh
+      color: '#9e9e9e'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+  view_layout:
+    grid-area: v3
+- type: custom:apexcharts-card
+  header:
+    show: true
+    show_states: true
+    colorize_states: true
+    title: CH5 · Scheune 4
+  graph_span: 36h
+  span:
+    end: minute
+  yaxis:
+    - decimals: 0
+      apex_config:
+        title:
+          text: W
+  series:
+    - entity: sensor.scheune4_m1600_grid_power
+      name: WECHSELRICHTER
+      color: '#ff1744'
+      stroke_width: 5
+      opacity: 1.0
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_5_test_quad_fit
+      name: quad_fit
+      color: '#2962ff'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_5_test_linear_fit
+      name: linear_fit
+      color: '#00c853'
+      stroke_width: 2
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_5_test_totzone
+      name: totzone
+      color: '#ff9100'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+    - entity: sensor.wechselrichter_ch_5_test_roh
+      name: roh
+      color: '#9e9e9e'
+      stroke_width: 1
+      opacity: 0.85
+      group_by:
+        func: avg
+        duration: 5min
+  view_layout:
+    grid-area: v5

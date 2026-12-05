@@ -1,0 +1,266 @@
+# ============================================================
+# SCHEMA-BEISPIEL: zeigt jedes Feld, rechnet aber nicht durch (die Altdaten
+# unter 2026-09-20-alt stammen vom Built-in-Hub, haben nur eine Laststufe und
+# kein Referenzgeraet). Fuer eine echte Messung messung-10-stufen-9a.yaml nehmen.
+#
+# Job-Datei fuer cal_from_csv.py
+#
+# Sie ersetzt das Blatt "Aufbau" der alten Kalibrier-Mappe: die CSV-Exporte
+# sagen nur, WAS der Sensor gemeldet hat - hier steht, WANN welche Laststufe
+# auf welchem Kanal lag.
+#
+#   python cal_from_csv.py vorlagen/beispiel-job.yaml --yaml -
+#
+# Voraussetzung: die Firmware war beim Export UNKALIBRIERT, also
+# cal_b: 0.0 und cal_m_plus_b: 1.0. Dann ist die state-Spalte genau der
+# Vrms-Wert, den die Regression braucht. Das Werkzeug prueft das.
+# ============================================================
+
+# Wandert unveraendert in den Bericht. Ohne diese Angaben sind die Messwerte
+# spaeter nicht mehr interpretierbar.
+aufbau:
+  datum: "2026-09-20"
+  durchgefuehrt_von: ""
+  esphome_version: ""
+  # Ohne diese Angabe ist spaeter nicht mehr zu klaeren, gegen welchen
+  # Firmware-Stand kalibriert wurde. Bei einer Komponente aus einem offenen
+  # PR besonders wichtig - deren Code kann sich zwischen zwei Builds aendern.
+  komponente: "mcp3204 aus esphome/esphome#19423"
+  komponente_commit: ""
+  # Das NENNBEREICH zaehlt, nicht nur der Typ: der relative Fehler
+  # unten haengt daran. 0.275 A sind an einer 20-A-Zange 1.4 % des
+  # Bereichs, an einer 100-A-Zange 0.3 % - dieselbe Last, ein ganz
+  # anderer Anspruch.
+  zangenmodell: ""                # TODO z.B. SCT-013-020
+  # Welche Zange an welchem Kanal. Die Kennlinie gehoert zur ZANGE,
+  # nicht zum Steckplatz - werden zwei Stecker getauscht, wandert der
+  # Fehler mit und man sucht ihn am falschen Kanal.
+  # Achtung auf den Versatz: CH3 ist Zange #4, nicht #3.
+  zangen_zuordnung: ""          # TODO z.B. CH0=#1 ... CH5=#6
+  buerdewiderstand: ""
+  referenzgeraet: "Shelly Plug S"
+  last: "Heizluefter 2000 W"
+  sample_duration: "200ms"
+  update_interval: "30s"
+
+# Mehrere Dateien sind der Normalfall - der Verlauf-Download von Home
+# Assistant deckt immer den ganzen sichtbaren Zeitraum ab, deshalb
+# ueberlappen sich die Exporte. Doppelte Samples werden ueber
+# (entity, Zeitstempel) verworfen. Pfade relativ zu DIESER Datei.
+quellen:
+  - ../../kalibrierungen/2026-09-20-alt/csv/*.csv
+  # weitere Verzeichnisse einfach anhaengen:
+  # - ../../kalibrierungen/2026-09-20/csv/*.csv
+
+entities:
+  netzspannung: sensor.plug_tur_voltage      # optional, nur fuer den Bericht
+  referenz_strom: sensor.plug_tur_current    # das Messgeraet am selben Strang
+  # Optional: ein zweites Messgeraet in Reihe. Es wird in jedem Fenster mit
+  # ausgewertet und im Block "Referenz-Gegenprobe" verglichen. In den Fit geht
+  # es nur mit defaults.referenz_fit: mittel.
+  # referenz_strom_2: sensor.plug_zwei_current
+  kanaele:                                   # Kanalnummer -> entity_id
+    0: sensor.wechselrichter_ch_0_current
+    1: sensor.wechselrichter_ch_1_current
+    2: sensor.wechselrichter_ch_2_current
+    3: sensor.wechselrichter_ch_3_current
+    4: sensor.wechselrichter_ch_4_current
+    5: sensor.wechselrichter_ch_5_current
+
+defaults:
+  # Am Anfang jedes Fensters verworfen. Es gibt kein echtes Einschwingen - der
+  # RMS wird je sample_duration neu gebildet und nicht geglaettet. Verworfen
+  # wird die FLANKE: das eine Sample, dessen Fenster ueber den Lastwechsel
+  # fiel, plus ein bis zwei fuer die Transiente der Last selbst (ein kalter
+  # Heizwendel zieht mehr).
+  # Richtwert 2 x update_interval, also 30 s bei 15 s Takt, 60 s bei 30 s.
+  # Kein absoluter Wert - er haengt am Poll-Intervall.
+  einschwingzeit: 30s
+  # MAD-Ausreisserfilter: |x - Median| > faktor * 1.4826 * MAD fliegt raus.
+  # 0 schaltet ihn ab.
+  mad_faktor: 3.0
+  # Darunter wird ein Fenster nicht gemittelt, sondern ausgelassen.
+  min_samples: 3
+  # Fuer die Zeitangaben unten. Die CSVs sind immer UTC (Z am Ende), das
+  # Protokoll notiert aber Ortszeit - deshalb ist `local` der Normalfall und
+  # der Default. Eine Verwechslung hier zerstoert Fenster, die in den Daten
+  # sauber vorhanden sind: das Werkzeug sucht dann zwei Stunden daneben und
+  # meldet "kein Sample im Fenster".
+  #   local        Zeitzone dieses Rechners (Default)
+  #   UTC          nur wenn im Protokoll wirklich UTC steht
+  #   "+02:00"     fester Versatz
+  #   Europe/Berlin  braucht tzdata (pip install tzdata)
+  zeitzone: local
+  # Raender der beiden Nullmessungs-Baender. 1.0 = Max/Min wie in der Mappe.
+  # Bei langen Fenstern zieht ein einzelner Ausschlag das Band auf - dann
+  # 0.99 setzen, das schneidet die Spitzen ab.
+  rand_quantil: 1.0
+  # Grenzen der drei Laststufen fuer die Residuenpruefung [A]. Sie muessen
+  # zum eigenen Strombereich passen: jedes Band soll zwei Laststufen halten.
+  # Bei einem Strang bis ca. 9 A und den zehn Stufen von
+  # messung-10-stufen-9a.yaml also 1.5 / 6.0, nicht diese Defaults - sonst
+  # faellt nur eine Stufe ins niedrige Band und bestimmt allein die
+  # Kruemmungsschwelle.
+  band_niedrig: 1.0
+  band_hoch: 5.0
+  # Plausibilitaet: ueber diesem Mittelwert sind es keine Vrms mehr.
+  max_vrms: 2.0
+  # Wie lange der letzte bekannte Zustand vor einem Fenster noch gilt - fuer
+  # die Zangenkanaele NUR in der Nullmessung, fuer Referenzstrom und
+  # Netzspannung in jedem Fenster. Der Recorder von Home Assistant schreibt nur
+  # AENDERUNGEN: ein Sensor, der stillsteht, schreibt nichts, und das Fenster
+  # kommt leer zurueck, obwohl der Wert bekannt ist. Am Sequencer ist das der
+  # Normalfall - eine gesteckte Zange daempft die Einstreuung unter 1 LSB und
+  # liest konstant exakt 0.0, ueber zwanzig Minuten. Ohne diese Option ist das
+  # gesteckte Band gar nicht erfassbar.
+  # Der Wert begrenzt, wie alt die letzte Zeile sein darf, damit ein
+  # VERSTUMMTES Geraet nicht mit einem stillstehenden verwechselt wird.
+  # 0 schaltet es ab und verlangt Zeilen im Fenster.
+  # Bei den Zangenkanaelen einer Laststufe wird NICHT fortgeschrieben: dort ist
+  # der Wert vor dem Fenster die vorige Last, und den hereinzuziehen ist genau
+  # das, was die Einschwingzeit entfernen soll. Der Referenzstrom dagegen
+  # meldet nur bei Aenderung (bei 0.27 A kaum) und wird gehalten - sonst fiele
+  # die niedrigste Stufe an min_samples aus, wie am 26.09.
+  zustand_haelt: 10min
+  # Achsenabschnitt auf 0 zwingen - fuer eine Stromzange das physikalisch
+  # ehrliche Modell: kein Strom, keine Spannung. Der Bericht zeigt bei jedem
+  # Lauf beide Modelle nebeneinander (groesster RELATIVER Fehler), also erst
+  # messen, dann entscheiden. RMSE taugt dafuer nicht - der rechnet in Ampere
+  # und wird von den hohen Stufen bestimmt.
+  # Beim eingebauten mcp3204 NICHT blind setzen: dort ist der Achsenabschnitt
+  # echt, weil im RMS ein Restoffset bleibt.
+  durch_ursprung: false
+  # Nur mit entities.referenz_strom_2: erste (Vorgabe) oder mittel - welcher
+  # Referenzstrom in den Fit geht. Erst die Referenz-Gegenprobe lesen.
+  referenz_fit: erste
+
+# ---- Was im YAML-Block um die Kennlinie herum stehen soll ----
+# Optional. Ohne diesen Abschnitt steht dort nur ein Platzhalterkommentar,
+# und der Block ist eine Vorlage statt eines fertigen Abschnitts. ch_id
+# setzt das Werkzeug selbst, cal_b und cal_m_plus_b kommen aus dem Fit -
+# hier stehen nur die uebrigen vars, unveraendert aus dem Geraete-YAML.
+ausgabe:
+  # --- nur fuer --form channels (Sequencer mcp320x, der Default) ---
+  # So heissen die Kanaele im Hub. Muss zu dem passen, was dort SCHON steht -
+  # sonst benennt der eingesetzte Block jede Entity um, Home Assistant legt
+  # neue an, und Verlauf, Dashboards und Energie-Statistik zeigen weiter auf
+  # die alten. Hier bewusst nicht gesetzt: der Code-Default ist "PV", und ein
+  # Beispielwert in einer Vorlage ist genau der Weg, wie ein falsches Praefix
+  # ins Geraet kommt. Nur setzen, wenn das Geraet etwas anderes benutzt - dann
+  # passend zu ausgabe.vars.name_prefix unten, denn beide benennen Sensoren
+  # desselben Kanals. Das Werkzeug warnt, wenn sie auseinanderlaufen.
+  # kanal_name_praefix: "PV"
+
+  # --- fuer BEIDE Formen ---
+  # Die Paketdatei, die je Kanal eingebunden wird. Sie liefert Leistung,
+  # Energie und Statuslogik - und die Statuslogik liest connected_max (und nur
+  # fuer eine Abzieherkennung ueber einen Zwilling detached_max und
+  # status_window), deshalb braucht auch der Sequencer sie.
+  #   mcp3208-ct-x.yaml   Sequencer: nur die Template-Sensoren, die Kennlinie
+  #                       sitzt am Hub (--form channels)
+  #   mcp3208-ct.yaml     Built-in mcp3204: deklariert ADC und ct_clamp selbst
+  #                       und traegt die Kennlinie (--form package)
+  # Die Kombination "-x plus --form package" bricht das Werkzeug ab: dort
+  # wuerde die Kennlinie stumm nicht angewendet.
+  include_datei: usr/projects/mcp3208-ct-x.yaml
+  paket_praefix: ct_ch
+
+  # Nur fuer --form channels: zusaetzliche Schluessel, die JEDER emittierte
+  # Kanal bekommt. Der Block ersetzt die channels:-Liste des Hubs - alles,
+  # was deine Kanaele sonst noch tragen und hier fehlt, faellt beim Einsetzen
+  # stumm weg. Am haeufigsten force_update.
+  kanal_extra:
+    force_update: "${mct_force_update}"
+
+  vars:
+    name_prefix: "PV"
+    device_id: "${mct_device_id}"
+    update_interval: "${mct_updateinterval}"
+    voltage_sensor_id: "${mct_voltage_sensor}"
+    mains_voltage: "${mct_mains_voltage}"
+
+# ---- Leerlauf, ohne Last. Beleg, dass eine gesteckte Zange exakt 0 liest ----
+# connected_max kommt aus dem Fit (cal_b + 0.010 A), nicht mehr aus dieser
+# Messung. Das Fenster mit gesteckten Zangen belegt, dass der Leerlauf wirklich
+# exakt 0 ist - darauf steht die Totzone, und der Bericht prueft es je Kanal.
+# zange_gesteckt ist Pflicht: eine Zange DAEMPFT die Netzbrummeinstreuung
+# eines offenen Eingangs, ein unbestueckter Kanal liest deshalb HOEHER.
+# Ohne diese Angabe sind die beiden Baender nicht trennbar.
+nullmessung:
+  - von: "2026-09-20 10:40"
+    bis: "2026-09-20 11:00"
+    kanaele: [0, 1, 2, 3, 4, 5]
+    zange_gesteckt: true
+    ader_in_zange: false
+    bemerkung: "alle Zangen gesteckt, kein Verbraucher"
+  - von: "2026-09-20 11:05"
+    bis: "2026-09-20 11:25"
+    kanaele: [0, 1, 2, 3, 4, 5]
+    zange_gesteckt: false
+    bemerkung: "Zangen abgezogen, Eingang offen"
+
+# ---- Laststufen. Referenzstrom = Shelly-Strom x Windungen ----
+# windungen: 1 ist der Normalfall und sollte es bleiben. Gefaedelte Punkte
+# verschieben den Arbeitspunkt der Zange - drei Windungen bei 4 A
+# beschreiben sie bei 12 A, im Geraet geht die Ader einmal durch. Der
+# Fehler ist proportional zum Strom, kippt also die Steigung, ohne R2 oder
+# RMSE zu beruehren. Das Werkzeug warnt, wenn ein Kanal mischt oder
+# durchgehend mehr als eine Windung benutzt. Siehe ../KALIBRIERUNG.md,
+# Abschnitt C.
+# Drei Stufen sind das Minimum, damit die Residuen je Stufe ueberhaupt
+# etwas aussagen koennen: niedrig, mittel, hoch. Richtwert sind zehn mit
+# Rueckweg, siehe messung-10-stufen-9a.yaml. Mehr Punkte innerhalb einer
+# Stufe verbessern den Fit kaum - die Spannweite entscheidet, und die
+# WIEDERHOLUNG einer Stufe zu einem anderen Zeitpunkt.
+#
+# Ein Fenster nimmt entweder `kanal:` oder `kanaele:`. Liegen alle Zangen
+# um denselben Leiter, gilt derselbe Referenzstrom fuer alle, und aus dem
+# Fenster wird ein Messpunkt JE Kanal - sechs Eintraege statt 48. Referenz
+# und Netzspannung werden dabei einmal je Fenster ausgewertet, nicht je
+# Kanal.
+messpunkte:
+  - von: "2026-09-20 19:32"
+    bis: "2026-09-20 20:02"
+    kanal: 0
+    windungen: 1          # Normalfall - eine Ader, einmal durch die Zange
+    bemerkung: "Heizluefter, eine Windung"
+
+  # So saehe eine Messung mit allen acht Zangen am selben Leiter aus:
+  #
+  # - von: "2026-09-22 09:00"
+  #   bis: "2026-09-22 09:20"
+  #   kanaele: [0, 1, 2, 3, 4, 5, 6, 7]
+  #   windungen: 1
+  #   bemerkung: "niedrige Stufe"
+
+  # Drei Laststufen sind das Minimum: erst dann sagen die Residuen je Stufe
+  # etwas aus, und erst dann traegt die Gerade ueber den ganzen Bereich.
+  # Richtwert sind ZEHN, mindestens zwei je Band - die Kruemmungsschwelle ist
+  # 3 * max(band_sigma) ueber alle besetzten Baender, also setzt das am
+  # duennsten besetzte Band sie fuer den ganzen Test. Mit einem Fenster je
+  # Band sieht ein verrutschtes Fenster genauso aus wie echte Kruemmung.
+  # Bei einem Strang bis ca. 9 A: 0.275 / 0.4 / 0.7 / 1.2 / 2 / 3 / 4 / 5.5 /
+  # 7 / 8.7 A - oben endet es bei dem, was eine echte Last hergibt (2000 W sind
+  # 8.7 A). Der Rest wird extrapoliert, das kostet praktisch nichts.
+  #
+  # Mit nur einer Stufe meldet das Werkzeug "too few points (min. 3)". Der
+  # YAML-Block wird trotzdem geschrieben, der betroffene Kanal bleibt darin
+  # aber ohne Kennlinie, und der Exit-Code ist 1 - genau das passiert mit
+  # den Altdaten hier.
+  #
+  # - von: "2026-09-20 20:10"
+  #   bis: "2026-09-20 20:40"
+  #   kanal: 0
+  #   windungen: 1
+  #   bemerkung: "Heizluefter Stufe 2"
+  #   # Wurde kein Messgeraet mitgeloggt, kann der Referenzstrom auch fest
+  #   # eingetragen werden - dann zaehlt er als exakt, was er selten ist:
+  #   referenz_strom: 8.70
+  #   # Einzelne Fenster duerfen die Einschwingzeit ueberschreiben:
+  #   einschwingzeit: 3min
+  #   # Zweiter Durchgang einer Stufe auf dem Rueckweg (aufsteigend). Bleibt im
+  #   # Fit, zaehlt aber weder als Klemmung noch als Drift; der Bericht
+  #   # vergleicht es mit dem Fenster derselben Stufe auf dem Hinweg:
+  #   rueckweg: true
+  #   # Gleiche Stufe, nichts angefasst - die Drift-Gegenprobe am Ende:
+  #   neuklemm: false

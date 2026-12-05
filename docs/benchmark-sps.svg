@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t d">
+  <title id="t">Sample rate per channel: upstream mcp3204 versus mcp320x with sequencer</title>
+  <desc id="d">Range chart of conversions per second for five test series. The upstream component reaches a median of 1781 to 3085 SPS with large spread. The mcp320x component with sequencer reaches a median of 8782 SPS, never below 8040.</desc>
+  <style>
+    :root { --bg:#ffffff; --fg:#1f2328; --muted:#656d76; --grid:#d8dee4; --bar:#adb5bd; --accent:#2f9e44; --accent-soft:rgba(47,158,68,.10); }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --fg:#e6edf3; --muted:#8b949e; --grid:#30363d; --bar:#59606b; --accent:#3fb950; --accent-soft:rgba(63,185,80,.12); }
+    }
+    text { font-family: -apple-system, "Segoe UI", system-ui, Helvetica, Arial, sans-serif; fill: var(--fg); }
+    .bg { fill: var(--bg); }
+    .muted { fill: var(--muted); }
+    .grid { stroke: var(--grid); stroke-width: 1; }
+    .bar { fill: var(--bar); }
+    .hot { fill: var(--accent); }
+    .dot { fill: var(--fg); stroke: var(--bg); stroke-width: 3; }
+    .dothot { fill: var(--accent); stroke: var(--bg); stroke-width: 3; }
+    .band { fill: var(--accent-soft); }
+    .title { font-size: 64px; font-weight: 800; letter-spacing: -1px; }
+    .title tspan { fill: var(--accent); }
+    .sub { font-size: 22px; }
+    .row { font-size: 20px; font-weight: 600; }
+    .rowsub { font-size: 16px; }
+    .val { font-size: 16px; font-weight: 600; }
+    .tick { font-size: 15px; }
+    .foot { font-size: 15px; }
+  </style>
+
+  <rect class="bg" width="1280" height="640"/>
+
+  <!-- Headline -->
+  <text x="60" y="104" class="title"><tspan>2.9&#215;</tspan> the sample rate</text>
+  <text x="60" y="148" class="sub muted">Conversions per second in one measuring window &#183; dot = median, bar = min to max</text>
+
+  <!-- Highlight band behind the mcp320x row -->
+  <rect class="band" x="40" y="488" width="1200" height="68" rx="10"/>
+
+  <!-- Grid: x(v) = 450 + v * 0.073 -->
+  <g class="grid">
+    <line x1="450"  y1="212" x2="450"  y2="566"/>
+    <line x1="596"  y1="212" x2="596"  y2="566"/>
+    <line x1="742"  y1="212" x2="742"  y2="566"/>
+    <line x1="888"  y1="212" x2="888"  y2="566"/>
+    <line x1="1034" y1="212" x2="1034" y2="566"/>
+    <line x1="1180" y1="212" x2="1180" y2="566"/>
+  </g>
+
+  <!-- Axis labels -->
+  <g class="tick muted" text-anchor="middle">
+    <text x="450"  y="592">0</text>
+    <text x="596"  y="592">2000</text>
+    <text x="742"  y="592">4000</text>
+    <text x="888"  y="592">6000</text>
+    <text x="1034" y="592">8000</text>
+    <text x="1180" y="592">10000 SPS</text>
+  </g>
+
+  <!-- A: upstream, 15 s / 500 ms -->
+  <text x="60" y="246" class="row">A &#183; upstream mcp3204</text>
+  <text x="60" y="268" class="rowsub muted">15 s / 500 ms &#183; channel bias: strong</text>
+  <rect class="bar" x="514" y="240" width="167" height="22" rx="11"/>
+  <circle class="dot" cx="580" cy="251" r="9"/>
+  <text x="696" y="257" class="val muted">median 1781</text>
+
+  <!-- B: upstream, 5 s / 200 ms -->
+  <text x="60" y="314" class="row">B &#183; upstream mcp3204</text>
+  <text x="60" y="336" class="rowsub muted">5 s / 200 ms &#183; channel bias: strong</text>
+  <rect class="bar" x="505" y="308" width="190" height="22" rx="11"/>
+  <circle class="dot" cx="588" cy="319" r="9"/>
+  <text x="710" y="325" class="val muted">median 1885</text>
+
+  <!-- C: upstream, staggered, 1 MHz -->
+  <text x="60" y="382" class="row">C &#183; upstream mcp3204</text>
+  <text x="60" y="404" class="rowsub muted">staggered, 1 MHz &#183; channel bias: weak</text>
+  <rect class="bar" x="512" y="376" width="186" height="22" rx="11"/>
+  <circle class="dot" cx="668" cy="387" r="9"/>
+  <text x="713" y="393" class="val muted">median 2980</text>
+
+  <!-- D: upstream, staggered, 2 MHz -->
+  <text x="60" y="450" class="row">D &#183; upstream mcp3204</text>
+  <text x="60" y="472" class="rowsub muted">staggered, 2 MHz &#183; channel bias: weak</text>
+  <rect class="bar" x="529" y="444" width="178" height="22" rx="11"/>
+  <circle class="dot" cx="675" cy="455" r="9"/>
+  <text x="722" y="461" class="val muted">median 3085</text>
+
+  <!-- E: mcp320x + sequencer -->
+  <text x="60" y="518" class="row">E &#183; mcp320x + sequencer</text>
+  <text x="60" y="540" class="rowsub muted">one window at a time &#183; channel bias: none</text>
+  <rect class="hot" x="1037" y="512" width="106" height="22" rx="11"/>
+  <circle class="dothot" cx="1091" cy="523" r="9"/>
+  <text x="1022" y="529" class="val" text-anchor="end" style="fill: var(--accent)">median 8782 &#183; never below 8040</text>
+
+  <!-- Footer -->
+  <text x="60" y="624" class="foot muted">esphome-mcp320x &#183; MCP3208, eight CT clamps, ESP32-C5 &#183; numbers from BENCHMARK.md</text>
+</svg>

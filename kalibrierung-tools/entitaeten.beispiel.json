@@ -1,0 +1,12 @@
+{
+  "kanaele": [0, 1, 2, 3, 5],
+  "wechselrichter": {
+    "0": "gartenhaus_m2000",
+    "1": "scheune1_m1600",
+    "2": "scheune2_m1600",
+    "3": "scheune3_m1600",
+    "5": "scheune4_m1600"
+  },
+  "geraet": "sensor.wechselrichter",
+  "smartmeter": "sensor.smartmeter_monitor_l1_voltage"
+}

@@ -1,0 +1,96 @@
+# Example configuration for the mcp320x external component.
+#
+#   esphome config examples/mcp320x.yaml
+#   esphome compile examples/mcp320x.yaml
+
+esphome:
+  name: mcp320x-example
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [mcp320x]
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+mcp320x:
+  - id: adc1
+    model: MCP3208
+    cs_pin: GPIO27
+    # 1 MHz is the default and safe down to VDD = 2.7 V. Use 2MHz only at VDD = 5 V.
+    data_rate: 1MHz
+    reference_voltage: 3.3V
+    # Give each ct_clamp an exclusive measurement window. Without this, several
+    # of them sampling at once divide the loop rate between themselves, which
+    # biases the RMS result upwards on the starved channels.
+    sequencer:
+      slot: 450ms          # >= the consumers' sample_duration
+      # Without this the rounds run back to back and the loop is inside a
+      # measuring window 400/450 of the time. With it, the round is a
+      # short burst: 2 x 450 ms every 15 s, so 6 %.
+      update_interval: 15s
+      components:
+        - ct_pv0
+        - ct_pv1
+
+sensor:
+  # Single-ended measurement on CH0.
+  - platform: mcp320x
+    mcp320x_id: adc1
+    name: "Poti CH0"
+    number: 0
+    update_interval: 5s
+
+  # Pseudo-differential measurement, CH2 = IN+, CH3 = IN-.
+  - platform: mcp320x
+    mcp320x_id: adc1
+    name: "Shunt CH2-CH3"
+    number: 1
+    mode: differential
+    polarity: normal
+    update_interval: 5s
+
+  # Same input as the first sensor, but published as raw 0..4095 counts.
+  - platform: mcp320x
+    mcp320x_id: adc1
+    name: "Poti CH0 raw"
+    number: 0
+    raw: true
+    update_interval: 5s
+
+  # Two channels feeding ct_clamp through the voltage_sampler interface. Their
+  # update_interval is irrelevant - the sequencer above drives them.
+  - platform: mcp320x
+    mcp320x_id: adc1
+    id: ct_input_0
+    number: 4
+    internal: true
+
+  - platform: mcp320x
+    mcp320x_id: adc1
+    id: ct_input_1
+    number: 5
+    internal: true
+
+  - platform: ct_clamp
+    id: ct_pv0
+    sensor: ct_input_0
+    name: "PV 0 Current"
+    sample_duration: 400ms   # 20 mains cycles at 50 Hz
+
+  - platform: ct_clamp
+    id: ct_pv1
+    sensor: ct_input_1
+    name: "PV 1 Current"
+    sample_duration: 400ms   # 20 mains cycles at 50 Hz

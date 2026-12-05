@@ -1,0 +1,328 @@
+# ============================================================
+# ABGELOEST durch messung-10-stufen-9a.yaml (zehn Stufen bis 8.7 A, Rueckweg,
+# zweites Referenzgeraet, Warnung vor Lastwechseln kurz vor dem Fenster). Diese
+# Datei ist die Serie bis 12 A; sie bleibt, falls der Strang darueber kommt.
+#
+# Job-Datei fuer cal_from_csv.py - NEUN Laststufen, 0.275 bis 12 A
+#
+# Nachfolger von messung-8-stufen.yaml. Der Unterschied sind die beiden
+# neuen Stufen bei 0.5 und 0.9 A. Sie schliessen die Luecke, die am
+# 2026-09-26 blieb: zwischen 0.275 und 1.36 A lag ein Faktor 5 ohne einen
+# einzigen Messpunkt.
+#
+#   python cal_from_csv.py ../kalibrierungen/<datum>/job.yaml --yaml -
+#
+# Doppelt verwendbar:
+#   a) Zeiten unten von Hand eintragen und direkt rechnen.
+#   b) Als Vorlage fuer das Protokoll-Werkzeug:
+#        python protokoll_zu_job.py ../MESSPROTOKOLL-<datum>.docx \
+#            --vorlage vorlagen/messung-9-stufen-tief.yaml \
+#            --out ../kalibrierungen/<datum>/job.yaml
+#      ACHTUNG: dabei werden `aufbau:`, `nullmessung:` und `messpunkte:`
+#      komplett aus dem Protokoll neu gebaut. Was hier in diesen drei
+#      Abschnitten steht, ist danach weg.
+#
+# Formular passend dazu:  python build_protokoll.py --stufen 9
+#
+# ------------------------------------------------------------
+# Warum diese Stufen - gemessen, nicht geraten
+# ------------------------------------------------------------
+# Beim Fit durch den Ursprung ist m = sum(v*a) / sum(v^2). Die Punkte
+# gehen also QUADRATISCH gewichtet ein. Aus der Serie vom 2026-09-26,
+# Kanal 1:
+#
+#     12.280 A   21.9 %  |   4.259 A    2.5 %
+#     12.250 A   21.8 %  |   2.415 A    0.9 %
+#     12.234 A   21.6 %  |   1.360 A    0.3 %
+#     10.311 A   15.4 %  |   0.275 A    0.01 %
+#      8.215 A    9.6 %  |
+#      6.457 A    5.9 %  |
+#
+# Die drei 12-A-Klemmungen machen 65 % der Kennlinie aus, mit 10 und 8 A
+# sind es 90 %. Der unterste Punkt beeinflusst den Fit praktisch gar
+# nicht - und stimmt trotzdem auf -0.00 %. Genau das ist seine Aufgabe:
+#
+#   HOHE Stufen bestimmen die Kennlinie. Dort muss die Referenz genau
+#   sein, und dort ist sie es auch: der Plug meldet in mA, das sind bei
+#   12 A rund 0.01 %.
+#
+#   NIEDRIGE Stufen pruefen sie. Sie fitten nicht, sie decken auf. Ohne
+#   die 0.275-A-Stufe waere der Fehler von +17.9 %, den der freie
+#   Achsenabschnitt dort verursacht hat, nie aufgefallen - R2 war
+#   0.9999 und RMSE 0.5 %.
+#
+# Deshalb nicht staerker gewichten, was unten liegt: dort ist die Referenz
+# selbst unsicher. Rasterung ist es nicht - der Plug meldet in mA (CSV vom
+# 26.09.: drei Nachkommastellen, letzte Ziffer gleichverteilt) -, sondern
+# seine Genauigkeit bei kleinem Strom, und die Zange loest auch nicht besser
+# auf: 0.013 Vrms sind rund 16 ADC-Stufen, gemessene Streuung ~1 %. Ob die
+# Referenz unten wirklich der schwache Punkt ist, zeigt erst ein zweites
+# Geraet in Reihe (messung-10-stufen-9a.yaml).
+#
+# ------------------------------------------------------------
+# Vorher
+# ------------------------------------------------------------
+#   [ ] Firmware UNKALIBRIERT flashen. Vorlagen dafuer liegen daneben:
+#       vorlagen/kalibrier-channels.yaml und vorlagen/kalibrier-packages.yaml.
+#       Das Werkzeug prueft es (max_vrms), aber zu spaet - dann ist die
+#       Sitzung gelaufen.
+#   [ ] Berichtsrate des Referenzgeraets hochsetzen (Shelly: REST). Bei
+#       0.275 A aendert sich der Wert kaum, und ohne dichtere Meldungen
+#       haengt das unterste Fenster an zwei Zeilen. Am 2026-09-26 ist die
+#       Stufe genau daran ausgefallen.
+#   [ ] samples_per_window am Hub ablesen, im eingelaufenen Betrieb -
+#       NICHT die Zahl aus der Log-Zeile beim Start.
+#   [ ] Kein Thermostat als Last. Gluehlampen sind ideal: rein ohmsch,
+#       cos phi = 1, also misst der Plug denselben Effektivstrom wie die
+#       Zange.
+#
+# ------------------------------------------------------------
+# ZWISCHENAUSWERTUNG nach Fenster 3.2 - nicht ueberspringen
+# ------------------------------------------------------------
+# Nach den drei Klemmungen fasst du die Zangen nicht mehr an. Was dort
+# sitzt, sitzt fuer die restlichen zwei Stunden - und wenn Klemmung 3 die
+# schlechte ist, steckt sie in JEDER folgenden Stufe. Am Ende der Sitzung
+# ist das nicht mehr zu reparieren, nur noch zu wiederholen.
+#
+# Also an dieser Stelle einmal hinsehen, das kostet fuenf Minuten:
+#
+#   cp vorlagen/montage-check.yaml ../kalibrierungen/<datum>/zwischencheck.yaml
+#   # die drei 12-A-Fenster und entities: aus diesem Job uebernehmen
+#   python ha_fetch.py --job ../kalibrierungen/<datum>/zwischencheck.yaml --url ...
+#   python cal_from_csv.py ../kalibrierungen/<datum>/zwischencheck.yaml #       --nur-neuklemm --max-streuung 1.0
+#
+#   Exit 0  -> Sitz ist reproduzierbar, weitermachen.
+#   Exit 1  -> der genannte Kanal streut zu stark. Zange ab, Fuge ansehen,
+#              neu klemmen, die drei Fenster WIEDERHOLEN. Sechs Fenster auf
+#              der 12-A-Stufe sind kein Problem - der Bericht zeigt sie als
+#              weitere Klemmungen.
+#
+# Referenzwerte vom 2026-09-26: 0.26-2.07 %, Median 0.42 %. Der Ausreisser
+# war CH3 (Zange #4), und dort schert nur EINE der drei Klemmungen aus.
+#
+# ACHTUNG, was dieser Check NICHT sieht: er misst bei 12 A. CH3 lag dort
+# nur 1.2 % daneben, aber bei 0.275 A um -5.4 %. Ein unauffaelliger
+# Neuklemm-Test ist also kein Freispruch - die Aussage steht erst, wenn im
+# Bericht die unteren Stufen quer ueber die Kanaele verglichen sind.
+#
+# ------------------------------------------------------------
+# Und am Ende: dieselbe Stufe noch einmal
+# ------------------------------------------------------------
+# Die drei Klemmungen am Anfang messen den SITZ. Sie koennen nichts ueber
+# DRIFT sagen - ueber alles, was sich im Lauf der Sitzung langsam
+# verschiebt: eine Zange, die nachgibt, ein warm werdender Shunt, eine
+# wandernde Netzspannung.
+#
+# Dafuer steht unten Fenster 12: dieselbe Last wie Fenster 3, am Ende der
+# Sitzung, ohne etwas anzufassen. Liegt es im Band der ersten drei, hat
+# sich nichts bewegt.
+#
+# Der Bericht haelt die beiden auseinander: das Fenster traegt
+# `neuklemm: false`, erscheint in der Tabelle als Spalte "Drift" statt
+# "Klemm 4", faellt aus der Neuklemm-Spreizung heraus und wird eigens
+# gegen das Mittel der Klemmungen verglichen - mit deren Streuung als
+# Massstab. Eine Abweichung kleiner als der Sitz eines Kanals ist keine
+# Drift, sondern dieselbe Messung zweimal.
+# ============================================================
+
+aufbau:
+  datum: ""                       # TODO
+  durchgefuehrt_von: ""           # TODO
+  geraet: ""                      # TODO
+  esphome_version: ""             # TODO
+  hub: "mcp320x (Sequencer)"      # oder mcp3204 (Built-in)
+  komponente_commit: ""           # TODO
+  # Der NENNBEREICH zaehlt, nicht nur der Typ: der relative Fehler unten
+  # haengt daran. 0.275 A sind an einer 20-A-Zange 1.4 % des Bereichs, an
+  # einer 100-A-Zange 0.3 % - dieselbe Last, ein ganz anderer Anspruch.
+  zangenmodell: ""                # TODO z.B. SCT-013-020
+  # Welche Zange an welchem Kanal. Die Kennlinie gehoert zur ZANGE,
+  # nicht zum Steckplatz - werden zwei Stecker getauscht, wandert der
+  # Fehler mit und man sucht ihn am falschen Kanal.
+  # Achtung auf den Versatz: CH3 ist Zange #4, nicht #3.
+  zangen_zuordnung: "CH0=#1, CH1=#2, CH2=#3, CH3=#4, CH4=#5, CH5=#6"
+  buerdewiderstand: "Intern"
+  referenzgeraet: ""              # TODO z.B. Shelly Plug PM (16 A / 3680 W)
+  last: ""                        # TODO welche Verbraucher je Stufe
+  sample_duration: ""             # TODO, muss zum Geraete-YAML passen
+  slot_update_interval: ""        # TODO
+  data_rate: ""                   # TODO
+  samples_per_window: ""          # TODO, siehe Checkliste oben
+  windungen: "1"
+  vorlauf: "2 h eingelaufen"
+
+quellen:
+  - csv/*.csv                     # relativ zu DIESER Datei - als job.yaml
+                                  # in den Messordner kopieren
+
+entities:
+  netzspannung: sensor.shelly_probe_plug_spannung
+  referenz_strom: sensor.shelly_probe_plug_stromstarke
+  kanaele:
+    0: sensor.wechselrichter_ch_0_current
+    1: sensor.wechselrichter_ch_1_current
+    2: sensor.wechselrichter_ch_2_current
+    3: sensor.wechselrichter_ch_3_current
+    4: sensor.wechselrichter_ch_4_current
+    5: sensor.wechselrichter_ch_5_current
+    # 6: sensor.wechselrichter_ch_6_current
+    # 7: sensor.wechselrichter_ch_7_current
+
+defaults:
+  # 2 x update_interval. Es gibt kein echtes Einschwingen - der RMS wird je
+  # sample_duration neu gebildet - verworfen wird nur die FLANKE.
+  einschwingzeit: 30s
+  mad_faktor: 3.0
+  min_samples: 3
+  zeitzone: local
+  rand_quantil: 1.0
+  # Auf diese Serie abgestimmt:
+  #   0.275 / 0.5 / 0.9 / 2.4 / 4 / 6 / 8 / 10 / 12 A
+  #
+  #   niedrig  < 3.0 A    -> 0.275, 0.5, 0.9, 2.4     (4 Punkte)
+  #   mittel   3.0-9.0 A  -> 4, 6, 8                  (3 Punkte)
+  #   hoch     > 9.0 A    -> 10, 12 x3                (4 Punkte)
+  #
+  # Die Kruemmungsschwelle ist 3 * max(band_sigma) ueber alle besetzten
+  # Baender - das duennste Band setzt sie fuer den ganzen Test. Deshalb
+  # haelt hier jedes mehr als einen Punkt.
+  band_niedrig: 3.0
+  band_hoch: 9.0
+  max_vrms: 2.0
+  zustand_haelt: 10min
+  # Achsenabschnitt auf 0. Fuer eine Stromzange das physikalisch ehrliche
+  # Modell, und am 2026-09-27 am Geraet bestaetigt: fuenf von sechs
+  # Kanaelen trafen bei 0.275 A auf -0.00 % gegen die Referenz. Der
+  # Bericht zeigt trotzdem beide Modelle nebeneinander - erst messen,
+  # dann entscheiden.
+  durch_ursprung: true
+
+ausgabe:
+  # Muss zu den Namen passen, die der Hub schon traegt - sonst benennt der
+  # eingesetzte Block jede Entity um und Home Assistant legt neue an.
+  kanal_name_praefix: "CH"
+  include_datei: usr/projects/mcp3208-ct-x.yaml
+  paket_praefix: ct_ch
+  # Der channels:-Block ERSETZT die Liste im Hub. Alles, was die Kanaele
+  # sonst noch tragen, muss hier stehen oder faellt stumm weg.
+  kanal_extra:
+    force_update: "${mct_force_update}"
+  vars:
+    name_prefix: "CH"
+    device_id: "${mct_device_id}"
+    update_interval: "${mct_updateinterval}"
+    voltage_sensor_id: "${mct_voltage_sensor}"
+    mains_voltage: "${mct_mains_voltage}"
+
+# ------------------------------------------------------------
+# Nullmessung - Fenster 1 und 2
+# ------------------------------------------------------------
+# Am Sequencer liest eine gesteckte Zange konstant exakt 0, und Home
+# Assistant schreibt nur Aenderungen - der Export sieht dann leer aus.
+# Das Werkzeug rechnet das ueber zustand_haelt selbst auseinander.
+nullmessung:
+  - von: ""                        # TODO Fenster 1
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    zange_gesteckt: true
+    bemerkung: "Nullmessung, Zangen dran, keine Last"
+  - von: ""                        # TODO Fenster 2
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    zange_gesteckt: false
+    bemerkung: "Nullmessung, Zangen abgezogen"
+
+# ------------------------------------------------------------
+# Laststufen
+# ------------------------------------------------------------
+# Fensterlaenge: unten 10 min, oben duerfen es 5 min sein. Das Signal ist
+# dort stark und die Streuung winzig - bei 12 A traegt ein Fenster nichts
+# mehr bei, was es nicht schon nach der Haelfte hatte.
+messpunkte:
+  # --- Stufe 1: ~12 A, mit Neuklemm-Test ---
+  # Diese drei sind 65 % der Kennlinie UND der Neuklemm-Test. Bei ~2760 W
+  # laeuft der Shunt des Plug warm, und dieser Gang soll nicht in den
+  # Mittelwert: die Last 4 min VOR dem notierten Fensterbeginn einschalten,
+  # dann reichen die 30 s einschwingzeit. Als Zeile in die Vorkommnisse.
+  - von: ""                        # TODO Fenster 3
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 1 von 9, ~12 A"
+  # 3.1 und 3.2 folgen einem Neuklemmen, nicht einem Lastwechsel - der
+  # Shunt ist da schon warm, 30 s genuegen ohne Vorlauf.
+  - von: ""                        # TODO Fenster 3.1
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 1 von 9, ~12 A, neu angeklemmt"
+  - von: ""                        # TODO Fenster 3.2
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 1 von 9, ~12 A, nochmal neu angeklemmt"
+
+  # --- Stufen 2 bis 6: der Rest der Kennlinie und die Kruemmung ---
+  - von: ""                        # TODO Fenster 4
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 2 von 9, ~10 A"
+  - von: ""                        # TODO Fenster 5
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 3 von 9, ~8 A"
+  - von: ""                        # TODO Fenster 6
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 4 von 9, ~6 A"
+  - von: ""                        # TODO Fenster 7
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 5 von 9, ~4 A"
+  - von: ""                        # TODO Fenster 8
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 6 von 9, ~2.4 A"
+
+  # --- Stufen 7 bis 9: das Pruefband ---
+  # Hier wird nicht gefittet, hier wird geprueft. Volle 10 min je Fenster,
+  # und die Berichtsrate des Plug muss stimmen - sonst fallen sie aus.
+  # ~0.9 A sind rund 210 W, ~0.5 A rund 115 W, ~0.275 A eine 60-W-Lampe.
+  - von: ""                        # TODO Fenster 9
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 7 von 9, ~0.9 A"
+  - von: ""                        # TODO Fenster 10
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 8 von 9, ~0.5 A"
+  - von: ""                        # TODO Fenster 11
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 9 von 9, ~0.275 A"
+
+  # --- Drift-Gegenprobe: Fenster 3 noch einmal, ganz zum Schluss ---
+  # Dieselbe Last wie Fenster 3, NICHTS anfassen - nicht neu klemmen, nicht
+  # umstecken. Liegt der Wert im Band der ersten drei Klemmungen, hat sich
+  # ueber die Sitzung nichts verschoben und die Kennlinie steht.
+  #
+  # Weicht er ab, weisst du zwar nicht WANN es passiert ist, aber dass es
+  # passiert ist - und das ist der Unterschied zwischen einer Kennlinie, der
+  # man traut, und einer, die man glauben muss.
+  - von: ""                        # TODO Fenster 12
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    # Zaehlt NICHT als Klemmung: hier wurde nichts angefasst. Ohne dieses
+    # Flag landet die Drift in der Neuklemm-Spreizung und die Montage-
+    # Unsicherheit sieht schlechter aus, als sie ist.
+    neuklemm: false
+    bemerkung: "Drift-Gegenprobe, ~12 A wie Fenster 3"

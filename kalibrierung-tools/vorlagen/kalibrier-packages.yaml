@@ -1,0 +1,127 @@
+# ============================================================
+# UNKALIBRIERT - der packages:-Block fuer die Messsitzung
+#
+# Gehoert zu kalibrier-channels.yaml und wird mit ihm zusammen geflasht.
+# Ersetzt packages: in der Geraetedatei.
+#
+# ------------------------------------------------------------
+# Der eine Wert, auf den es hier ankommt
+# ------------------------------------------------------------
+# connected_max entscheidet ueber die Totzone, und es greift NACH den
+# Filtern des Kanals. Solange die Kanaele unkalibriert sind, ist das
+# Vrms - danach Ampere.
+#
+#   unkalibriert:  0.006 Vrms    (hier)
+#   kalibriert:    cal_b + 0.010 A, bei durch_ursprung also 0.010
+#
+# Diese Verwechslung hat am 2026-09-27 die Anlage lahmgelegt: ein in
+# Vrms gemessenes Paar blieb an kalibrierten Kanaelen stehen, war damit
+# rund vierzehnmal zu klein, und jeder offene Eingang galt als echte
+# Last - rund 100 W Phantomleistung je unbestueckter Zange.
+#
+# 0.006 funktioniert, weil eine gesteckte Zange ohne Strom am Sequencer
+# exakt 0.000 Vrms liest und die naechste unterscheidbare Stufe bei
+# 0.001 liegt. Beim eingebauten mcp3204 stimmt das NICHT - dort bleibt
+# im RMS ein Restoffset und eine gesteckte Zange liest 0.000-0.004.
+#
+# Fuer die Messung selbst ist der Wert ohne Bedeutung: der Fit liest
+# ctN_current, nicht den Status. Er entscheidet nur, ob waehrend der
+# Sitzung Leistung gemeldet wird - und die waere ohnehin Unsinn, weil
+# die Kanaele Volt liefern.
+#
+# ------------------------------------------------------------
+# Nach der Sitzung
+# ------------------------------------------------------------
+# cal_from_csv.py gibt den fertigen Block aus:
+#
+#   python cal_from_csv.py ../kalibrierungen/<datum>/job.yaml --ablegen ja
+#
+# Dann liegt channels.yaml im Messordner - beide Bloecke einsetzen und
+# flashen. Danach im Log pruefen: gesteckte leere Kanaele melden
+# Status Code 1, 0 W und exakt 0.000000 A, belastete Code 2.
+# ============================================================
+
+packages:
+  ct_ch0: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "0"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      connected_max: "0.006"     # Vrms - die Kanaele sind unkalibriert
+  ct_ch1: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "1"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      connected_max: "0.006"
+  ct_ch2: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "2"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      connected_max: "0.006"
+  ct_ch3: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "3"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      connected_max: "0.006"
+  ct_ch4: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "4"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      connected_max: "0.006"
+  ct_ch5: !include
+    file: usr/projects/mcp3208-ct-x.yaml
+    vars:
+      name_prefix: "CH"
+      ch_id: "5"
+      device_id: "${mct_device_id}"
+      update_interval: "${mct_updateinterval}"
+      voltage_sensor_id: "${mct_voltage_sensor}"
+      mains_voltage: "${mct_mains_voltage}"
+      connected_max: "0.006"
+  # Unbestueckt - zusammen mit dem Kanal im Hub wieder einschalten, nie
+  # einzeln: das Paket haengt sich an ctN_current und die Konfiguration
+  # scheitert sonst mit "Couldn't find ID".
+  # ct_ch6: !include
+  #   file: usr/projects/mcp3208-ct-x.yaml
+  #   vars:
+  #     name_prefix: "CH"
+  #     ch_id: "6"
+  #     device_id: "${mct_device_id}"
+  #     update_interval: "${mct_updateinterval}"
+  #     voltage_sensor_id: "${mct_voltage_sensor}"
+  #     mains_voltage: "${mct_mains_voltage}"
+  #     connected_max: "0.006"
+  # ct_ch7: !include
+  #   file: usr/projects/mcp3208-ct-x.yaml
+  #   vars:
+  #     name_prefix: "CH"
+  #     ch_id: "7"
+  #     device_id: "${mct_device_id}"
+  #     update_interval: "${mct_updateinterval}"
+  #     voltage_sensor_id: "${mct_voltage_sensor}"
+  #     mains_voltage: "${mct_mains_voltage}"
+  #     connected_max: "0.006"

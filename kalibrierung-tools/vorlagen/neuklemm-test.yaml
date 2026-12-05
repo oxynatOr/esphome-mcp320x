@@ -1,0 +1,117 @@
+# ============================================================
+# Neuklemm-Test: wie gut trifft eine Zange sich selbst wieder?
+#
+# Jedes Auf- und Zuklappen setzt die Stossflaechen des geteilten Kerns
+# minimal anders zusammen. Diese Streuung ist bei diesen Zangen meist
+# groesser als jeder Lage- oder Schraeglagen-Effekt - und sie ist genau
+# das, was der uebliche Ablauf kostet: auf einer Schleife kalibrieren und
+# danach am Einbauort montieren lassen.
+#
+# Ergebnis ist KEINE Kennlinie (eine einzelne Laststufe legt keine Gerade
+# fest). Der Lauf endet mit Exit-Code 1 und ohne YAML - das ist richtig so.
+# Hier liest man die Messpunkt-Tabelle, Spalte A/Vrms.
+#
+#   python cal_from_csv.py ../kalibrierungen/neuklemm/job.yaml
+#
+# Fuer einen reinen Montage-Check (Exit-Code als Gate, ohne Referenzgeraet
+# moeglich) ist vorlagen/montage-check.yaml die kuerzere Fassung desselben
+# A-B-A-Musters mit --nur-neuklemm.
+#
+# ------------------------------------------------------------
+# Ablauf
+# ------------------------------------------------------------
+# Eine hohe, stabile Last auflegen - nicht die niedrige Stufe. Bei 0.2 A
+# liegt das Signal im Rauschband eines offenen Eingangs und der Test sagt
+# nichts. Last waehrend der ganzen Messung NICHT anfassen.
+#
+#   A1   alle Zangen geklemmt, 15 min laufen lassen
+#        -> Pause, jede Zange abnehmen und wieder anklemmen
+#   B    15 min
+#        -> Pause, nochmal alle abnehmen und wieder anklemmen
+#   A2   15 min
+#
+# Die Pausen ruhig grosszuegig: die Fenster duerfen sich nicht ueberlappen,
+# und die ersten 2 min jedes Fensters fallen ohnehin weg.
+#
+# Warum drei Fenster und nicht zwei: streuen schon A1 und A2 gegeneinander,
+# ist es Klemmrauschen (das willst du hier ja gerade messen). Waere es
+# dagegen ein systematischer Effekt, wuerden A1 und A2 uebereinstimmen und
+# nur B ausscheren. Ohne das dritte Fenster kann man beides nicht trennen.
+#
+# ------------------------------------------------------------
+# Ablesen
+# ------------------------------------------------------------
+# Spalte A/Vrms je Kanal ueber die drei Fenster vergleichen - sie ist gegen
+# Lastschwankungen normiert, im Gegensatz zur rohen Vrms-Spalte.
+#
+#   Spreizung / Mittelwert = deine Neuklemm-Unsicherheit.
+#
+# Ob sie echt oder nur Rauschen ist, sagt +-1s [A] geteilt durch Vrms.
+# ============================================================
+
+aufbau:
+  datum: "TT.MM.JJJJ"
+  durchgefuehrt_von: ""
+  esphome_version: ""
+  # Ohne diese Angabe ist spaeter nicht mehr zu klaeren, gegen welchen
+  # Firmware-Stand gemessen wurde.
+  hub: "mcp320x (Sequencer)"      # oder mcp3204 (Built-in)
+  komponente_commit: ""
+  # Das NENNBEREICH zaehlt, nicht nur der Typ: der relative Fehler
+  # unten haengt daran. 0.275 A sind an einer 20-A-Zange 1.4 % des
+  # Bereichs, an einer 100-A-Zange 0.3 % - dieselbe Last, ein ganz
+  # anderer Anspruch.
+  zangenmodell: ""                # TODO z.B. SCT-013-020
+  referenzgeraet: "Shelly Plug PM Gen3"   # TODO das Geraet, das wirklich in Reihe liegt
+  last: "Heizluefter, hohe Stufe"
+  hinweis: "Neuklemm-Wiederholbarkeit, eine Laststufe, A-B-A"
+
+# Relativ zu DIESER Datei: als job.yaml in den Messordner kopieren, dann
+# stimmt csv/*.csv von selbst (so wie bei den uebrigen Vorlagen).
+quellen:
+  - csv/*.csv
+
+entities:
+  netzspannung: sensor.shellyplugpmg3_a1b2c3d4e5f6_spannung
+  referenz_strom: sensor.shellyplugpmg3_a1b2c3d4e5f6_stromstarke
+  kanaele:
+    # Nicht bestueckte Kanaele hier loeschen, sonst meldet das Werkzeug
+    # fuer sie "kein Sample im Fenster". Kanal 6 und 7 sind am Geraet nicht
+    # bestueckt und im Hub auskommentiert.
+    0: sensor.wechselrichter_ch_0_current
+    1: sensor.wechselrichter_ch_1_current
+    2: sensor.wechselrichter_ch_2_current
+    3: sensor.wechselrichter_ch_3_current
+    4: sensor.wechselrichter_ch_4_current
+    5: sensor.wechselrichter_ch_5_current
+
+defaults:
+  # Etwas grosszuegiger als sonst: nach dem Anklemmen soll sich die
+  # Kopplung des Kerns erst setzen, bevor gemittelt wird.
+  einschwingzeit: 120s
+  mad_faktor: 3.0
+  min_samples: 5
+  zeitzone: local
+  max_vrms: 2.0
+
+# >>> HIER DIE ECHTEN ZEITEN EINTRAGEN <<<
+# Die Platzhalter unten finden keine Daten; das Werkzeug nennt dann die
+# naechstgelegenen vorhandenen Zeitstempel, woran man den Tippfehler sieht.
+messpunkte:
+  - von: "2026-09-25 09:00"
+    bis: "2026-09-25 09:15"
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "A1 geklemmt"
+
+  - von: "2026-09-25 09:25"
+    bis: "2026-09-25 09:40"
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "B neu angeklemmt"
+
+  - von: "2026-09-25 09:50"
+    bis: "2026-09-25 10:05"
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "A2 nochmal neu angeklemmt"

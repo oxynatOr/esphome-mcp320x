@@ -1,0 +1,901 @@
+# ============================================================
+# Home-Assistant-Ansicht: Filtervergleich
+#
+# Braucht ZWEI Karten aus HACS: `layout-card` (custom:grid-layout) fuer
+# das Raster und `apexcharts-card` fuer die Variantengrafiken - Farben
+# kann `history-graph` nicht, und ohne Farbe ist der Wechselrichter
+# zwischen den Kurven nicht zu finden. Fehlt eine der beiden, zeigt
+# Home Assistant an ihrer Stelle eine Fehlerkarte; die uebrigen Karten
+# laufen weiter. Ohne `layout-card`: in der Ansicht `type:` und
+# `layout:` loeschen, die Karten stapeln sich dann untereinander.
+#
+# ------------------------------------------------------------
+# EINFUEGEN - und warum es beim ersten Versuch scheitert
+# ------------------------------------------------------------
+# Dashboard -> Stift -> drei Punkte -> "Rohkonfigurationseditor".
+#
+# Dort steht BEREITS der Schluessel fuer die Ansichtenliste. Kopierst du
+# diese Datei komplett hinein, gibt es ihn zweimal:
+#
+#     Fehler beim Parsen von YAML: duplicated mapping key
+#
+# Richtig: NUR ab `- title: Filtervergleich` kopieren und unter die
+# vorhandene Ansichtenliste setzen, auf derselben Einrueckung wie die
+# anderen Eintraege.
+#
+# ------------------------------------------------------------
+# Aufbau (von oben nach unten)
+# ------------------------------------------------------------
+#   kopf tabelle live   was verglichen wird, Tagesenergie, jetzt in Watt
+#   v0..v5              Verlauf - wo die Varianten auseinanderlaufen
+#   ch0..ch5            alle Werte eines Kanals beieinander
+#   kontrolle vroh vi0  laeuft die Messung richtig? Zwillinge, Nullpunkt
+#
+# Im Rennen sind nur noch `quad_fit`, `quad_auto` und `roh` (Kontrolle).
+# Ausgeschieden - die Sensoren im Geraet laufen weiter, die Ansicht
+# zeigt sie nicht mehr: quad_ohne_marge, linear_fit, linear_nacht,
+# quad_nacht, totzone.
+#
+# Die beiden Tabellen sind Jinja-Vorlagen - sie holen sich die Werte
+# selbst. Kommt ein Kanal dazu, nur die Liste `kanaele` darin ergaenzen.
+#
+# Entity-IDs mit Geraetepraefix:
+#   sensor.wechselrichter_ch_0_test_quad_fit_kwh
+#
+# CH4 hat keine Testvarianten - dort haengt kein Wechselrichter.
+# ============================================================
+
+views:
+  - title: Filtervergleich
+    path: filtervergleich
+    icon: mdi:ab-testing
+    type: custom:grid-layout
+    layout:
+      grid-template-columns: repeat(12, minmax(0, 1fr))
+      grid-template-rows: auto
+      grid-gap: 12px
+      grid-template-areas: |
+        "kopf kopf kopf tabelle tabelle tabelle tabelle tabelle live live live live"
+        "v0 v0 v0 v0 v1 v1 v1 v1 v2 v2 v2 v2"
+        "v3 v3 v3 v3 v5 v5 v5 v5 v4 v4 v4 v4"
+        "ch0 ch0 ch0 ch0 ch1 ch1 ch1 ch1 ch2 ch2 ch2 ch2"
+        "ch3 ch3 ch3 ch3 ch5 ch5 ch5 ch5 ch4 ch4 ch4 ch4"
+        "kontrolle kontrolle kontrolle kontrolle vroh vroh vroh vroh vi0 vi0 vi0 vi0"
+      mediaquery:
+        '(max-width: 1800px)':
+          grid-template-columns: repeat(2, minmax(0, 1fr))
+          grid-template-areas: |
+            "kopf kopf"
+            "tabelle tabelle"
+            "live live"
+            "v0 v1"
+            "v2 v3"
+            "v5 v4"
+            "ch0 ch1"
+            "ch2 ch3"
+            "ch5 ch4"
+            "kontrolle kontrolle"
+            "vroh vroh"
+            "vi0 vi0"
+        '(max-width: 1100px)':
+          grid-template-columns: minmax(0, 1fr)
+          grid-template-areas: |
+            "kopf"
+            "tabelle"
+            "live"
+            "v0"
+            "v1"
+            "v2"
+            "v3"
+            "v5"
+            "v4"
+            "ch0"
+            "ch1"
+            "ch2"
+            "ch3"
+            "ch5"
+            "ch4"
+            "kontrolle"
+            "vroh"
+            "vi0"
+    badges: []
+    cards:
+      - type: markdown
+        content: |
+          ## Welche Korrektur trifft den Wechselrichter?
+
+          Drei Rechnungen auf **demselben** Messwert — jeder
+          Unterschied ist die Rechnung, nicht die Messung.
+
+          | | Rechnung |
+          |---|---|
+          | `quad_fit` ★ | `√(x²−I₀²)` + Totzone — **heutiger Stand** |
+          | `quad_auto` | dasselbe, I₀ lernt sich selbst nach — **neu** |
+          | `roh` | keine Korrektur, Kontrolle |
+
+          Entschieden wird über die **Tagesenergie** gegen den Zähler des
+          Wechselrichters, über eine Woche — nicht am Momentanwert und
+          nicht an einem Tag. Eine Variante, die heute trifft und morgen
+          10 % danebenliegt, ist schlechter als eine, die jeden Tag 3 %
+          zu hoch liegt: einen festen Offset zieht man nach, eine
+          schwankende Abweichung nicht.
+        view_layout:
+          grid-area: kopf
+      - type: markdown
+        content: |
+          {%- set kanaele = [0, 1, 2, 3, 5] %}
+          {%- set varianten = ['quad_fit', 'quad_auto', 'roh'] %}
+          {%- set ref = {0: 'sensor.gartenhaus_m2000_today_production', 1: 'sensor.scheune1_m1600_today_production', 2: 'sensor.scheune2_m1600_today_production', 3: 'sensor.scheune3_m1600_today_production', 5: 'sensor.scheune4_m1600_today_production'} %}
+          ## Tagesenergie [kWh]
+
+          | Kanal | Wechselrichter | quad_fit | quad_auto | roh |
+          |---|---:|---:|---:|---:|
+          {% for ch in kanaele -%}
+          | **CH{{ ch }}** | {{ (states(ref[ch]) | float(0) | round(3)) if ch in ref else '-' }}{% for v in varianten %} | {{ states('sensor.wechselrichter_ch_' ~ ch ~ '_test_' ~ v ~ '_kwh') | float(0) | round(3) }}{% endfor %} |
+          {% endfor %}
+          **Abweichung zum Wechselrichter [%]** — das ist das Urteil
+
+          | Kanal | quad_fit | quad_auto | roh |
+          |---|---:|---:|---:|
+          {% for ch in kanaele -%}
+          {%- set w = states(ref[ch]) | float(0) if ch in ref else 0 -%}
+          | **CH{{ ch }}**{% for v in varianten %} | {% set x = states('sensor.wechselrichter_ch_' ~ ch ~ '_test_' ~ v ~ '_kwh') | float(0) %}{{ '%+.1f' % ((x / w - 1) * 100) if w > 0.05 else '-' }}{% endfor %} |
+          {% endfor %}
+          *Das Urteil über eine Woche fällt `kalibrierung-tools/vergleich.py`.*
+        view_layout:
+          grid-area: tabelle
+      - type: markdown
+        content: |
+          {%- set kanaele = [0, 1, 2, 3, 5] %}
+          {%- set varianten = ['quad_fit', 'quad_auto', 'roh'] %}
+          {%- set wr = {0: 'sensor.gartenhaus_m2000_power', 1: 'sensor.scheune1_m1600_power', 2: 'sensor.scheune2_m1600_power', 3: 'sensor.scheune3_m1600_power', 5: 'sensor.scheune4_m1600_power'} %}
+          ## Jetzt gerade [W]
+
+          | Kanal | WR | quad_fit | quad_auto | roh | Zange [A] |
+          |---|---:|---:|---:|---:|---:|
+          {% for ch in kanaele -%}
+          | **CH{{ ch }}** | {{ states(wr[ch]) | float(0) | round(1) }}{% for v in varianten %} | {{ states('sensor.wechselrichter_ch_' ~ ch ~ '_test_' ~ v) | float(0) | round(1) }}{% endfor %} | {{ states('sensor.wechselrichter_ch_' ~ ch ~ '_kalibriert_roh') | float(0) | round(3) }} |
+          {% endfor %}
+          Nachts steht *Zange* auf **0,26–0,27 A**, `quad_fit` und
+          `quad_auto` auf 0. Steht die Zange auf 0, misst der
+          Zwillingskanal nicht mit.
+        view_layout:
+          grid-area: live
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          show_states: true
+          colorize_states: true
+          title: CH0 · Gartenhaus · Leistung [W]
+        graph_span: 36h
+        span:
+          end: minute
+        yaxis:
+          - min: 0
+            decimals: 0
+            apex_config:
+              title:
+                text: W
+        apex_config:
+          tooltip:
+            enabled: true
+            shared: false
+            intersect: false
+            followCursor: true
+            custom: |-
+              EVAL:function({ seriesIndex, dataPointIndex, w }) {
+                var g = w.globals;
+                var t = g.seriesX[seriesIndex][dataPointIndex];
+                var d = new Date(t);
+                var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+                var kopf = p2(d.getDate()) + '. ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+                var zeilen = '';
+                for (var i = 0; i < g.series.length; i++) {
+                  var xs = g.seriesX[i], k = -1;
+                  for (var j = 0; j < xs.length; j++) { if (xs[j] <= t) { k = j; } else { break; } }
+                  var v = k < 0 ? null : g.series[i][k];
+                  var txt = (v === null || v === undefined || isNaN(v))
+                    ? '-' : (Math.round(v * 10) / 10).toLocaleString() + ' W';
+                  zeilen += '<div style="display:flex;align-items:center;gap:8px;'
+                    + 'padding:2px 0;font-weight:' + (i === seriesIndex ? '700' : '400') + '">'
+                    + '<span style="width:9px;height:9px;border-radius:50%;flex:none;'
+                    + 'background:' + g.colors[i] + '"></span>'
+                    + '<span style="flex:1;white-space:nowrap">' + g.seriesNames[i] + '</span>'
+                    + '<span style="white-space:nowrap">' + txt + '</span></div>';
+                }
+                return '<div style="padding:8px 10px;font-size:12px;min-width:190px">'
+                  + '<div style="opacity:.65;margin-bottom:4px">' + kopf + '</div>'
+                  + zeilen + '</div>';
+              }
+          markers:
+            size: 0
+            hover:
+              size: 4
+          legend:
+            showForSingleSeries: true
+        series:
+          - entity: sensor.gartenhaus_m2000_power
+            name: WECHSELRICHTER
+            color: '#ff2d95'
+            stroke_width: 3
+            opacity: 1
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_0_test_quad_fit
+            name: quad_fit
+            color: '#2962ff'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_0_test_quad_auto
+            name: quad_auto
+            color: '#00a152'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_0_test_roh
+            name: roh
+            color: '#757575'
+            stroke_width: 1
+            opacity: 0.8
+            stroke_dash: 4
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+        view_layout:
+          grid-area: v0
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          show_states: true
+          colorize_states: true
+          title: CH1 · Scheune 1 · Leistung [W]
+        graph_span: 36h
+        span:
+          end: minute
+        yaxis:
+          - min: 0
+            decimals: 0
+            apex_config:
+              title:
+                text: W
+        apex_config:
+          tooltip:
+            enabled: true
+            shared: false
+            intersect: false
+            followCursor: true
+            custom: |-
+              EVAL:function({ seriesIndex, dataPointIndex, w }) {
+                var g = w.globals;
+                var t = g.seriesX[seriesIndex][dataPointIndex];
+                var d = new Date(t);
+                var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+                var kopf = p2(d.getDate()) + '. ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+                var zeilen = '';
+                for (var i = 0; i < g.series.length; i++) {
+                  var xs = g.seriesX[i], k = -1;
+                  for (var j = 0; j < xs.length; j++) { if (xs[j] <= t) { k = j; } else { break; } }
+                  var v = k < 0 ? null : g.series[i][k];
+                  var txt = (v === null || v === undefined || isNaN(v))
+                    ? '-' : (Math.round(v * 10) / 10).toLocaleString() + ' W';
+                  zeilen += '<div style="display:flex;align-items:center;gap:8px;'
+                    + 'padding:2px 0;font-weight:' + (i === seriesIndex ? '700' : '400') + '">'
+                    + '<span style="width:9px;height:9px;border-radius:50%;flex:none;'
+                    + 'background:' + g.colors[i] + '"></span>'
+                    + '<span style="flex:1;white-space:nowrap">' + g.seriesNames[i] + '</span>'
+                    + '<span style="white-space:nowrap">' + txt + '</span></div>';
+                }
+                return '<div style="padding:8px 10px;font-size:12px;min-width:190px">'
+                  + '<div style="opacity:.65;margin-bottom:4px">' + kopf + '</div>'
+                  + zeilen + '</div>';
+              }
+          markers:
+            size: 0
+            hover:
+              size: 4
+          legend:
+            showForSingleSeries: true
+        series:
+          - entity: sensor.scheune1_m1600_power
+            name: WECHSELRICHTER
+            color: '#ff2d95'
+            stroke_width: 3
+            opacity: 1
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_1_test_quad_fit
+            name: quad_fit
+            color: '#2962ff'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_1_test_quad_auto
+            name: quad_auto
+            color: '#00a152'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_1_test_roh
+            name: roh
+            color: '#757575'
+            stroke_width: 1
+            opacity: 0.8
+            stroke_dash: 4
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+        view_layout:
+          grid-area: v1
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          show_states: true
+          colorize_states: true
+          title: CH2 · Scheune 2 · Leistung [W]
+        graph_span: 36h
+        span:
+          end: minute
+        yaxis:
+          - min: 0
+            decimals: 0
+            apex_config:
+              title:
+                text: W
+        apex_config:
+          tooltip:
+            enabled: true
+            shared: false
+            intersect: false
+            followCursor: true
+            custom: |-
+              EVAL:function({ seriesIndex, dataPointIndex, w }) {
+                var g = w.globals;
+                var t = g.seriesX[seriesIndex][dataPointIndex];
+                var d = new Date(t);
+                var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+                var kopf = p2(d.getDate()) + '. ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+                var zeilen = '';
+                for (var i = 0; i < g.series.length; i++) {
+                  var xs = g.seriesX[i], k = -1;
+                  for (var j = 0; j < xs.length; j++) { if (xs[j] <= t) { k = j; } else { break; } }
+                  var v = k < 0 ? null : g.series[i][k];
+                  var txt = (v === null || v === undefined || isNaN(v))
+                    ? '-' : (Math.round(v * 10) / 10).toLocaleString() + ' W';
+                  zeilen += '<div style="display:flex;align-items:center;gap:8px;'
+                    + 'padding:2px 0;font-weight:' + (i === seriesIndex ? '700' : '400') + '">'
+                    + '<span style="width:9px;height:9px;border-radius:50%;flex:none;'
+                    + 'background:' + g.colors[i] + '"></span>'
+                    + '<span style="flex:1;white-space:nowrap">' + g.seriesNames[i] + '</span>'
+                    + '<span style="white-space:nowrap">' + txt + '</span></div>';
+                }
+                return '<div style="padding:8px 10px;font-size:12px;min-width:190px">'
+                  + '<div style="opacity:.65;margin-bottom:4px">' + kopf + '</div>'
+                  + zeilen + '</div>';
+              }
+          markers:
+            size: 0
+            hover:
+              size: 4
+          legend:
+            showForSingleSeries: true
+        series:
+          - entity: sensor.scheune2_m1600_power
+            name: WECHSELRICHTER
+            color: '#ff2d95'
+            stroke_width: 3
+            opacity: 1
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_2_test_quad_fit
+            name: quad_fit
+            color: '#2962ff'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_2_test_quad_auto
+            name: quad_auto
+            color: '#00a152'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_2_test_roh
+            name: roh
+            color: '#757575'
+            stroke_width: 1
+            opacity: 0.8
+            stroke_dash: 4
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+        view_layout:
+          grid-area: v2
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          show_states: true
+          colorize_states: true
+          title: CH3 · Scheune 3 · Leistung [W]
+        graph_span: 36h
+        span:
+          end: minute
+        yaxis:
+          - min: 0
+            decimals: 0
+            apex_config:
+              title:
+                text: W
+        apex_config:
+          tooltip:
+            enabled: true
+            shared: false
+            intersect: false
+            followCursor: true
+            custom: |-
+              EVAL:function({ seriesIndex, dataPointIndex, w }) {
+                var g = w.globals;
+                var t = g.seriesX[seriesIndex][dataPointIndex];
+                var d = new Date(t);
+                var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+                var kopf = p2(d.getDate()) + '. ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+                var zeilen = '';
+                for (var i = 0; i < g.series.length; i++) {
+                  var xs = g.seriesX[i], k = -1;
+                  for (var j = 0; j < xs.length; j++) { if (xs[j] <= t) { k = j; } else { break; } }
+                  var v = k < 0 ? null : g.series[i][k];
+                  var txt = (v === null || v === undefined || isNaN(v))
+                    ? '-' : (Math.round(v * 10) / 10).toLocaleString() + ' W';
+                  zeilen += '<div style="display:flex;align-items:center;gap:8px;'
+                    + 'padding:2px 0;font-weight:' + (i === seriesIndex ? '700' : '400') + '">'
+                    + '<span style="width:9px;height:9px;border-radius:50%;flex:none;'
+                    + 'background:' + g.colors[i] + '"></span>'
+                    + '<span style="flex:1;white-space:nowrap">' + g.seriesNames[i] + '</span>'
+                    + '<span style="white-space:nowrap">' + txt + '</span></div>';
+                }
+                return '<div style="padding:8px 10px;font-size:12px;min-width:190px">'
+                  + '<div style="opacity:.65;margin-bottom:4px">' + kopf + '</div>'
+                  + zeilen + '</div>';
+              }
+          markers:
+            size: 0
+            hover:
+              size: 4
+          legend:
+            showForSingleSeries: true
+        series:
+          - entity: sensor.scheune3_m1600_power
+            name: WECHSELRICHTER
+            color: '#ff2d95'
+            stroke_width: 3
+            opacity: 1
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_3_test_quad_fit
+            name: quad_fit
+            color: '#2962ff'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_3_test_quad_auto
+            name: quad_auto
+            color: '#00a152'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_3_test_roh
+            name: roh
+            color: '#757575'
+            stroke_width: 1
+            opacity: 0.8
+            stroke_dash: 4
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+        view_layout:
+          grid-area: v3
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          show_states: true
+          colorize_states: true
+          title: CH5 · Scheune 4 · Leistung [W]
+        graph_span: 36h
+        span:
+          end: minute
+        yaxis:
+          - min: 0
+            decimals: 0
+            apex_config:
+              title:
+                text: W
+        apex_config:
+          tooltip:
+            enabled: true
+            shared: false
+            intersect: false
+            followCursor: true
+            custom: |-
+              EVAL:function({ seriesIndex, dataPointIndex, w }) {
+                var g = w.globals;
+                var t = g.seriesX[seriesIndex][dataPointIndex];
+                var d = new Date(t);
+                var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+                var kopf = p2(d.getDate()) + '. ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+                var zeilen = '';
+                for (var i = 0; i < g.series.length; i++) {
+                  var xs = g.seriesX[i], k = -1;
+                  for (var j = 0; j < xs.length; j++) { if (xs[j] <= t) { k = j; } else { break; } }
+                  var v = k < 0 ? null : g.series[i][k];
+                  var txt = (v === null || v === undefined || isNaN(v))
+                    ? '-' : (Math.round(v * 10) / 10).toLocaleString() + ' W';
+                  zeilen += '<div style="display:flex;align-items:center;gap:8px;'
+                    + 'padding:2px 0;font-weight:' + (i === seriesIndex ? '700' : '400') + '">'
+                    + '<span style="width:9px;height:9px;border-radius:50%;flex:none;'
+                    + 'background:' + g.colors[i] + '"></span>'
+                    + '<span style="flex:1;white-space:nowrap">' + g.seriesNames[i] + '</span>'
+                    + '<span style="white-space:nowrap">' + txt + '</span></div>';
+                }
+                return '<div style="padding:8px 10px;font-size:12px;min-width:190px">'
+                  + '<div style="opacity:.65;margin-bottom:4px">' + kopf + '</div>'
+                  + zeilen + '</div>';
+              }
+          markers:
+            size: 0
+            hover:
+              size: 4
+          legend:
+            showForSingleSeries: true
+        series:
+          - entity: sensor.scheune4_m1600_power
+            name: WECHSELRICHTER
+            color: '#ff2d95'
+            stroke_width: 3
+            opacity: 1
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_5_test_quad_fit
+            name: quad_fit
+            color: '#2962ff'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_5_test_quad_auto
+            name: quad_auto
+            color: '#00a152'
+            stroke_width: 2
+            opacity: 0.95
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+          - entity: sensor.wechselrichter_ch_5_test_roh
+            name: roh
+            color: '#757575'
+            stroke_width: 1
+            opacity: 0.8
+            stroke_dash: 4
+            group_by:
+              func: avg
+              duration: 5min
+              fill: last
+            extend_to: now
+        view_layout:
+          grid-area: v5
+      - type: entities
+        title: CH0 · Gartenhaus · M2000
+        show_header_toggle: false
+        state_color: false
+        entities:
+          - type: section
+            label: Wechselrichter · die Referenz
+          - entity: sensor.gartenhaus_m2000_today_production
+            name: heute [kWh]
+            icon: mdi:target
+          - entity: sensor.gartenhaus_m2000_power
+            name: jetzt [W]
+          - type: section
+            label: Tagesenergie der Varianten [kWh]
+          - entity: sensor.wechselrichter_ch_0_test_quad_fit_kwh
+            name: quad_fit ★
+          - entity: sensor.wechselrichter_ch_0_test_quad_auto_kwh
+            name: quad_auto
+          - entity: sensor.wechselrichter_ch_0_test_roh_kwh
+            name: roh
+          - type: section
+            label: produktiv · was das Gerät meldet
+          - entity: sensor.wechselrichter_ch_0_power
+            name: Power
+          - entity: sensor.wechselrichter_ch_0_energy_today
+            name: Energy Today
+          - entity: sensor.wechselrichter_ch_0_status
+            name: Status
+          - type: section
+            label: Zwillingskanal · Basis aller Varianten
+          - entity: sensor.wechselrichter_ch_0_kalibriert_roh
+            name: Zange [A]
+          - entity: sensor.wechselrichter_ch_0_i0_gelernt
+            name: I₀ gelernt [A]
+        view_layout:
+          grid-area: ch0
+      - type: entities
+        title: CH1 · Scheune 1 · M1600
+        show_header_toggle: false
+        state_color: false
+        entities:
+          - type: section
+            label: Wechselrichter · die Referenz
+          - entity: sensor.scheune1_m1600_today_production
+            name: heute [kWh]
+            icon: mdi:target
+          - entity: sensor.scheune1_m1600_power
+            name: jetzt [W]
+          - type: section
+            label: Tagesenergie der Varianten [kWh]
+          - entity: sensor.wechselrichter_ch_1_test_quad_fit_kwh
+            name: quad_fit ★
+          - entity: sensor.wechselrichter_ch_1_test_quad_auto_kwh
+            name: quad_auto
+          - entity: sensor.wechselrichter_ch_1_test_roh_kwh
+            name: roh
+          - type: section
+            label: produktiv · was das Gerät meldet
+          - entity: sensor.wechselrichter_ch_1_power
+            name: Power
+          - entity: sensor.wechselrichter_ch_1_energy_today
+            name: Energy Today
+          - entity: sensor.wechselrichter_ch_1_status
+            name: Status
+          - type: section
+            label: Zwillingskanal · Basis aller Varianten
+          - entity: sensor.wechselrichter_ch_1_kalibriert_roh
+            name: Zange [A]
+          - entity: sensor.wechselrichter_ch_1_i0_gelernt
+            name: I₀ gelernt [A]
+        view_layout:
+          grid-area: ch1
+      - type: entities
+        title: CH2 · Scheune 2 · M1600
+        show_header_toggle: false
+        state_color: false
+        entities:
+          - type: section
+            label: Wechselrichter · die Referenz
+          - entity: sensor.scheune2_m1600_today_production
+            name: heute [kWh]
+            icon: mdi:target
+          - entity: sensor.scheune2_m1600_power
+            name: jetzt [W]
+          - type: section
+            label: Tagesenergie der Varianten [kWh]
+          - entity: sensor.wechselrichter_ch_2_test_quad_fit_kwh
+            name: quad_fit ★
+          - entity: sensor.wechselrichter_ch_2_test_quad_auto_kwh
+            name: quad_auto
+          - entity: sensor.wechselrichter_ch_2_test_roh_kwh
+            name: roh
+          - type: section
+            label: produktiv · was das Gerät meldet
+          - entity: sensor.wechselrichter_ch_2_power
+            name: Power
+          - entity: sensor.wechselrichter_ch_2_energy_today
+            name: Energy Today
+          - entity: sensor.wechselrichter_ch_2_status
+            name: Status
+          - type: section
+            label: Zwillingskanal · Basis aller Varianten
+          - entity: sensor.wechselrichter_ch_2_kalibriert_roh
+            name: Zange [A]
+          - entity: sensor.wechselrichter_ch_2_i0_gelernt
+            name: I₀ gelernt [A]
+        view_layout:
+          grid-area: ch2
+      - type: entities
+        title: CH3 · Scheune 3 · M1600
+        show_header_toggle: false
+        state_color: false
+        entities:
+          - type: section
+            label: Wechselrichter · die Referenz
+          - entity: sensor.scheune3_m1600_today_production
+            name: heute [kWh]
+            icon: mdi:target
+          - entity: sensor.scheune3_m1600_power
+            name: jetzt [W]
+          - type: section
+            label: Tagesenergie der Varianten [kWh]
+          - entity: sensor.wechselrichter_ch_3_test_quad_fit_kwh
+            name: quad_fit ★
+          - entity: sensor.wechselrichter_ch_3_test_quad_auto_kwh
+            name: quad_auto
+          - entity: sensor.wechselrichter_ch_3_test_roh_kwh
+            name: roh
+          - type: section
+            label: produktiv · was das Gerät meldet
+          - entity: sensor.wechselrichter_ch_3_power
+            name: Power
+          - entity: sensor.wechselrichter_ch_3_energy_today
+            name: Energy Today
+          - entity: sensor.wechselrichter_ch_3_status
+            name: Status
+          - type: section
+            label: Zwillingskanal · Basis aller Varianten
+          - entity: sensor.wechselrichter_ch_3_kalibriert_roh
+            name: Zange [A]
+          - entity: sensor.wechselrichter_ch_3_i0_gelernt
+            name: I₀ gelernt [A]
+        view_layout:
+          grid-area: ch3
+      - type: entities
+        title: CH5 · Scheune 4 · M1600
+        show_header_toggle: false
+        state_color: false
+        entities:
+          - type: section
+            label: Wechselrichter · die Referenz
+          - entity: sensor.scheune4_m1600_today_production
+            name: heute [kWh]
+            icon: mdi:target
+          - entity: sensor.scheune4_m1600_power
+            name: jetzt [W]
+          - type: section
+            label: Tagesenergie der Varianten [kWh]
+          - entity: sensor.wechselrichter_ch_5_test_quad_fit_kwh
+            name: quad_fit ★
+          - entity: sensor.wechselrichter_ch_5_test_quad_auto_kwh
+            name: quad_auto
+          - entity: sensor.wechselrichter_ch_5_test_roh_kwh
+            name: roh
+          - type: section
+            label: produktiv · was das Gerät meldet
+          - entity: sensor.wechselrichter_ch_5_power
+            name: Power
+          - entity: sensor.wechselrichter_ch_5_energy_today
+            name: Energy Today
+          - entity: sensor.wechselrichter_ch_5_status
+            name: Status
+          - type: section
+            label: Zwillingskanal · Basis aller Varianten
+          - entity: sensor.wechselrichter_ch_5_kalibriert_roh
+            name: Zange [A]
+          - entity: sensor.wechselrichter_ch_5_i0_gelernt
+            name: I₀ gelernt [A]
+        view_layout:
+          grid-area: ch5
+      - type: entities
+        title: CH4 · unbestückt
+        show_header_toggle: false
+        state_color: false
+        entities:
+          - type: section
+            label: kein Wechselrichter · muss 0 bleiben
+          - entity: sensor.wechselrichter_ch_4_current
+            name: Current
+          - entity: sensor.wechselrichter_ch_4_power
+            name: Power
+          - entity: sensor.wechselrichter_ch_4_energy_today
+            name: Energy Today
+          - entity: sensor.wechselrichter_ch_4_status
+            name: Status
+        view_layout:
+          grid-area: ch4
+      - type: entities
+        title: Kontrolle
+        show_header_toggle: false
+        entities:
+          - type: section
+            label: Gerät · Baseline 6685 — ändert sie sich, gilt die Kennlinie nicht mehr
+          - entity: sensor.wechselrichter_adc_samples_per_window
+            name: Samples pro Fenster
+            secondary_info: last-changed
+          - type: section
+            label: Läuft der Tag durch? Ein Neustart unterbricht die Zähler
+          - entity: sensor.pve_energy_monitor_uptime
+            name: Uptime
+          - entity: sensor.pve_energy_monitor_wifi_signal_percent
+            name: WLAN
+          - entity: sensor.smartmeter_monitor_l1_voltage
+            name: Netzspannung L1 — damit rechnet das Gerät
+        view_layout:
+          grid-area: kontrolle
+      - type: history-graph
+        title: Zwillingskanäle roh — nachts muss hier 0,26–0,27 A stehen
+        hours_to_show: 36
+        entities:
+          - entity: sensor.wechselrichter_ch_0_kalibriert_roh
+            name: CH0
+          - entity: sensor.wechselrichter_ch_1_kalibriert_roh
+            name: CH1
+          - entity: sensor.wechselrichter_ch_2_kalibriert_roh
+            name: CH2
+          - entity: sensor.wechselrichter_ch_3_kalibriert_roh
+            name: CH3
+          - entity: sensor.wechselrichter_ch_5_kalibriert_roh
+            name: CH5
+        view_layout:
+          grid-area: vroh
+      - type: history-graph
+        title: Gelernter Nullpunkt I₀ · ein Schritt je Nacht · eine Woche
+        hours_to_show: 168
+        entities:
+          - entity: sensor.wechselrichter_ch_0_i0_gelernt
+            name: CH0
+          - entity: sensor.wechselrichter_ch_1_i0_gelernt
+            name: CH1
+          - entity: sensor.wechselrichter_ch_2_i0_gelernt
+            name: CH2
+          - entity: sensor.wechselrichter_ch_3_i0_gelernt
+            name: CH3
+          - entity: sensor.wechselrichter_ch_5_i0_gelernt
+            name: CH5
+        view_layout:
+          grid-area: vi0
+      - type: history-graph
+        title: CH4 · unbestückt, muss 0 bleiben
+        hours_to_show: 36
+        entities:
+          - entity: sensor.wechselrichter_ch_4_current
+            name: Current
+          - entity: sensor.wechselrichter_ch_4_power
+            name: Power
+        view_layout:
+          grid-area: v4

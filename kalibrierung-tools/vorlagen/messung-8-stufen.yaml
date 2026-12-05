@@ -1,0 +1,316 @@
+# ============================================================
+# ABGELOEST durch messung-10-stufen-9a.yaml (zehn Stufen bis 8.7 A, Rueckweg,
+# zweites Referenzgeraet). Diese Datei bleibt als Beleg fuer den Ablauf vom
+# 2026-09-26 stehen, die Ueberlegungen unten sind teils ueberholt.
+#
+# Job-Datei fuer cal_from_csv.py - Serie mit ACHT Laststufen, 0.27 bis 12 A
+#
+#   python cal_from_csv.py vorlagen/messung-8-stufen.yaml --yaml -
+#
+# Doppelt verwendbar:
+#   a) Zeiten unten von Hand eintragen und direkt rechnen.
+#   b) Als Vorlage fuer das Protokoll-Werkzeug:
+#        python protokoll_zu_job.py ../MESSPROTOKOLL-<datum>.docx
+#            --vorlage vorlagen/messung-8-stufen.yaml
+#            --out ../kalibrierungen/<datum>/job.yaml
+#      ACHTUNG: dabei werden `aufbau:`, `nullmessung:` und `messpunkte:`
+#      komplett aus dem Protokoll neu gebaut. Alles, was hier in diesen
+#      drei Abschnitten steht - auch die einschwingzeit-Ueberschreibung
+#      auf der 12-A-Stufe - ist danach weg und muss neu rein.
+#
+# Formular passend dazu:  python build_protokoll.py --stufen 8
+#
+# Voraussetzung: die Firmware war beim Export UNKALIBRIERT, also
+# cal_b: 0.0 und cal_m_plus_b: 1.0. Das Werkzeug prueft das.
+# ============================================================
+
+aufbau:
+  datum: ""                       # TODO
+  durchgefuehrt_von: ""           # TODO
+  esphome_version: ""             # TODO
+  komponente: ""                  # TODO mcp320x (Sequencer) oder mcp3204 (Built-in)
+  komponente_commit: ""           # TODO
+  # Das NENNBEREICH zaehlt, nicht nur der Typ: der relative Fehler
+  # unten haengt daran. 0.275 A sind an einer 20-A-Zange 1.4 % des
+  # Bereichs, an einer 100-A-Zange 0.3 % - dieselbe Last, ein ganz
+  # anderer Anspruch.
+  zangenmodell: ""                # TODO z.B. SCT-013-020
+  buerdewiderstand: ""            # TODO
+  # 3680 W rein resistiv = 16 A bei 230 V. Die 12-A-Stufe sind ~2760 W,
+  # also 75 % der Spezifikation. Traegt auch die obersten Stufen, im
+  # Gegensatz zu einem Plug S (~10.8 A).
+  referenzgeraet: "Shelly Plug PM (16 A / 3680 W, resistiv)"
+  # Je Stufe steht das Geraet im Protokoll. Hier nur das Hauptgeraet -
+  # wichtig fuers Nachvollziehen, welcher Punkt am Foehn hing.
+  last: ""                        # TODO
+  sample_duration: ""             # TODO, muss zum Geraete-YAML passen
+  update_interval: ""             # TODO
+  # Der samples_per_window-Sensor am Hub, abgelesen bei eingelaufenem Geraet.
+  # Der Messwert haengt an der Zahl der Wandlungen im Fenster, deshalb ist
+  # diese Zahl spaeter die billigste Gegenprobe nach einem ESPHome-Update:
+  # steht sie noch dort, wo sie bei der Kalibrierung stand, hat sich an der
+  # Abtastung nichts geaendert und die Kennlinie gilt weiter - ohne dass man
+  # dafuer eine Nullmessung fahren muss.
+  samples_per_window: ""          # TODO
+  # Geraet lief vor Beginn 2 h durch, Mittelspannung stabil.
+  vorlauf: "2 h eingelaufen"
+
+# Der Verlauf-Download von Home Assistant deckt immer den ganzen sichtbaren
+# Zeitraum ab, deshalb ueberlappen sich die Exporte. Doppelte Samples werden
+# ueber (entity, Zeitstempel) verworfen. Pfade relativ zu DIESER Datei.
+quellen:
+  - csv/*.csv                     # relativ zu DIESER Datei -
+                                  # kopiere sie als job.yaml in den
+                                  # Messordner, dann stimmt der Pfad
+
+entities:
+  # TODO: die Entity-IDs des neuen Plug PM nachsehen. Die alten Namen aus
+  # kalibrierungen/2026-09-20-alt/ gehoerten zum Plug S
+  # (sensor.plug_tur_*) und passen nicht.
+  netzspannung: sensor.plug_pm_voltage      # optional, nur fuer den Bericht
+  referenz_strom: sensor.plug_pm_current    # das Messgeraet am selben Strang
+  kanaele:
+    # Wie in kalibrierungen/2026-09-20-alt/ - dort haben nur 0-5
+    # gemeldet. Sind Zange 6 und 7
+    # bestueckt, hier ergaenzen und in den Fenstern unten mit aufnehmen.
+    0: sensor.wechselrichter_ch_0_current
+    1: sensor.wechselrichter_ch_1_current
+    2: sensor.wechselrichter_ch_2_current
+    3: sensor.wechselrichter_ch_3_current
+    4: sensor.wechselrichter_ch_4_current
+    5: sensor.wechselrichter_ch_5_current
+    # 6: sensor.wechselrichter_ch_6_current
+    # 7: sensor.wechselrichter_ch_7_current
+
+defaults:
+  # Es gibt kein echtes Einschwingen: der RMS wird pro sample_duration neu
+  # gebildet und nicht geglaettet, die Zange hat keine relevante
+  # Zeitkonstante. Verworfen wird nur die FLANKE - das eine Sample, dessen
+  # 400-ms-Fenster ueber den Lastwechsel fiel, plus ein bis zwei fuer die
+  # Wendel-Transiente (kalt ist ihr Widerstand niedriger, der Strom laeuft
+  # also von oben herunter).
+  # 30 s = 2 x update_interval, so wie der Default es meint - die 90 s der
+  # Beispieldatei gehoeren zu deren 30 s Poll-Intervall, nicht zu 15 s.
+  # Was danach noch durchkommt, faengt der MAD-Filter: ein Flanken-Sample
+  # liegt weit ueber 3 * 1.4826 * MAD einer ruhigen Last und steht mit
+  # Zeitstempel im Bericht.
+  einschwingzeit: 30s
+  mad_faktor: 3.0
+  # Gilt auch fuer das Referenzgeraet. VOR der Sitzung pruefen, wie oft die
+  # Strom-Entity des Plug in Home Assistant wirklich aktualisiert - bei
+  # sparsamen Updates ist sie und nicht der ESP der begrenzende Faktor.
+  min_samples: 3
+  # Das Protokoll notiert Ortszeit - siehe Feld "Zeitzone der Uhr" im Kopf.
+  # Steht dort UTC, hier auf UTC umstellen.
+  zeitzone: local
+  # Bei 15-Minuten-Fenstern zieht ein einzelner Ausschlag das Band auf.
+  # Meldet der Bericht "Baender ueberlappen": auf 0.99 setzen.
+  rand_quantil: 1.0
+  # Auf die geplante Serie abgestimmt:
+  #   0.27 / 1.3 / 2.4 / 4.23 / 6.4 / 8.0 / 10.4 / 12.0 A
+  #
+  #   niedrig  < 3.0 A    -> 0.27, 1.3, 2.4
+  #   mittel   3.0-9.0 A  -> 4.23, 6.4, 8.0
+  #   hoch     > 9.0 A    -> 10.4, 12.0
+  #
+  # Jedes Band haelt mehr als einen Punkt. Das ist wichtig, weil die
+  # Kruemmungsschwelle 3 * max(band_sigma) ueber alle besetzten Baender
+  # ist - das duennste Band setzt sie fuer den ganzen Test.
+  #
+  # Eingeteilt wird nach dem GEMESSENEN Strom, nicht nach dem geplanten.
+  # Deshalb liegen die Grenzen nicht knapp neben einer Stufe: 3.0 laesst
+  # 0.6 A Luft ueber der 2.4-A-Stufe, 9.0 laesst 1.0 A ueber der 8-A-Stufe.
+  # Zeigt der Shelly am Ende 2.6 oder 8.7 A, bleibt die Belegung 3/3/2.
+  band_niedrig: 3.0
+  band_hoch: 9.0
+  max_vrms: 2.0
+
+ausgabe:
+  # kanal_name_praefix bewusst nicht gesetzt - Code-Default ist "PV". Nur
+  # setzen, wenn der Hub die Kanaele anders nennt, und dann passend zu
+  # vars.name_prefix unten. Ein falsches Praefix benennt beim Einsetzen jede
+  # Entity um. Siehe vorlagen/beispiel-job.yaml.
+  # kanal_name_praefix: "PV"
+
+  # Paketdatei je Kanal - fuer beide Formen noetig, weil die Statuslogik darin
+  # connected_max liest (detached_max und status_window nur noch fuer eine
+  # Abzieherkennung ueber einen Zwilling). Sequencer: die -x-Variante.
+  include_datei: usr/projects/mcp3208-ct-x.yaml
+  paket_praefix: ct_ch
+
+  # Nur fuer --form channels: zusaetzliche Schluessel, die JEDER emittierte
+  # Kanal bekommt. Der Block ersetzt die channels:-Liste des Hubs - alles,
+  # was deine Kanaele sonst noch tragen und hier fehlt, faellt beim Einsetzen
+  # stumm weg. Am haeufigsten force_update.
+  kanal_extra:
+    force_update: "${mct_force_update}"
+
+  vars:
+    name_prefix: "PV"
+    device_id: "${mct_device_id}"
+    update_interval: "${mct_updateinterval}"
+    voltage_sensor_id: "${mct_voltage_sensor}"
+    mains_voltage: "${mct_mains_voltage}"
+
+# ---- Leerlauf, ohne Last. Liefert connected_max / detached_max ----
+# Steht am Anfang der Sitzung: billigster Test des ganzen Aufbaus. Traegt
+# die Luecke zwischen den beiden Baendern nicht, ist der Rest der Sitzung
+# verschwendet.
+# zange_gesteckt ist Pflicht: eine Zange DAEMPFT die Netzbrummeinstreuung
+# eines offenen Eingangs, ein unbestueckter Kanal liest deshalb HOEHER.
+#
+# HIER BLEIBEN ES 20 MINUTEN, auch wenn die Lastfenster nur 10 min lang
+# sind: es liegt keine Last an, die sich 20 min halten muesste - Geraet an
+# und warten. Und die Bandraender kommen bei rand_quantil: 1.0 aus Max und
+# Min, deren Erwartungswert mit der Samplezahl waechst. Ein kurzes Fenster
+# liefert also ein zu SCHMALES Band und laesst die Luecke groesser
+# aussehen, als sie im Betrieb ist - genau die falsche Richtung fuer eine
+# Sicherheitsaussage.
+#
+# Geht 20 min am Stueck wirklich nicht: zwei 10-min-Fenster je Zustand
+# eintragen. Die Samples aller nullmessung-Fenster laufen in eine flache
+# Liste (cal_from_csv.py: null_samples) und werden gemeinsam ausgewertet,
+# das ist statistisch fast dasselbe - es kostet nur eine zweite
+# Einschwingzeit, also ~3 % der Samples.
+nullmessung:
+  - von: ""                        # TODO Fenster 1, 20 min
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    zange_gesteckt: true
+    ader_in_zange: true
+    bemerkung: "alle Zangen gesteckt, auf der Schleife, kein Verbraucher"
+  - von: ""                        # TODO Fenster 2, 20 min
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    zange_gesteckt: false
+    bemerkung: "Zangen abgezogen, Eingang offen"
+
+# ---- Laststufen. Referenzstrom = Shelly-Strom x Windungen ----
+# windungen: 1 durchgehend. Gefaedelte Punkte verschieben den Arbeitspunkt
+# der Zange, der Fehler ist proportional zum Strom und kippt die Steigung,
+# ohne R2 oder RMSE zu beruehren. Mit 12 A erreichbarer Oberstufe sind
+# Windungen hier ohnehin unnoetig.
+#
+# Reihenfolge hoch -> niedrig, weil die Last zwischen den Fenstern
+# heruntergeregelt wird. Fenster 3 ist die hoechste Stufe, 3.1 und 3.2 sind
+# der Neuklemm-Test auf derselben Stufe.
+#
+# Je Fenster 10 min. Nach Abzug der 30 s Einschwingzeit bleiben 570 s, bei
+# 15 s Takt also ~38 Samples je Kanal - gegen 54 bei einem 15-min-Fenster.
+# Der Punkt-Standardfehler steigt dadurch um ~19 %. Das ist tragbar: er geht
+# ueber band_sigma in die Kruemmungsschwelle ein, die damit um denselben
+# Faktor stumpfer wird, aber der dominierende Fehler bleibt der
+# systematische ~1 % des Referenzgeraets, und den drueckt keine Samplezahl.
+#
+# Deshalb steht hier NICHT die Loesung, weniger Stufen mit langen Fenstern
+# zu messen: die Spannweite entscheidet ueber den Fit, nicht die Samplezahl
+# je Punkt.
+#
+# Alle Zangen liegen um denselben Leiter, also gilt ein Referenzstrom fuer
+# alle: `kanaele:` statt `kanal:`, und aus einem Fenster wird ein Messpunkt
+# JE Kanal.
+messpunkte:
+  # --- Stufe 1: 12.0 A, mit Neuklemm-Test ---
+  # Bei 2760 W laeuft der Shunt des Plug warm, und dieser Gang soll nicht in
+  # den Mittelwert. In einem 10-min-Fenster ist eine lange einschwingzeit
+  # dafuer aber zu teuer - 4 min wuerden nur 24 Samples uebrig lassen und den
+  # Standardfehler um 50 % heben.
+  #
+  # Also physisch loesen: die Last 4 min VOR dem notierten Fensterbeginn
+  # einschalten, dann reichen die 30 s aus defaults. Gehoert als Zeile in die
+  # Vorkommnisse, damit es spaeter nachvollziehbar ist.
+  - von: ""                        # TODO Fenster 3
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 1 von 8, ~12.0 A"
+  # 3.1 und 3.2 folgen einem Neuklemmen, nicht einem Lastwechsel - der Shunt
+  # ist da schon warm, 30 s genuegen ohne Vorlauf.
+  - von: ""                        # TODO Fenster 3.1
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 1 von 8, ~12.0 A, neu angeklemmt"
+  - von: ""                        # TODO Fenster 3.2
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 1 von 8, ~12.0 A, nochmal neu angeklemmt"
+
+  # --- Stufe 2: 10.4 A ---
+  - von: ""                        # TODO Fenster 4
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 2 von 8, ~10.4 A"
+
+  # --- Stufe 3: 8.0 A ---
+  - von: ""                        # TODO Fenster 5
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 3 von 8, ~8.0 A"
+
+  # --- Stufe 4: 6.4 A - fuellt die Luecke zwischen 4.23 und 8 A ---
+  # Wenn das der Foehn ist: hoechste Heizstufe. Die kleine Stufe vieler
+  # Foehne ist halbwellengleichgerichtet, das macht den Strom unbrauchbar
+  # verzerrt. Taktet er, gehoert es in die Vorkommnisse - und die
+  # MAD-verworfenen Samples im Bericht zeigen es mit Zeitstempel.
+  - von: ""                        # TODO Fenster 6
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 4 von 8, ~6.4 A"
+
+  # --- Stufe 5: 4.23 A ---
+  - von: ""                        # TODO Fenster 7
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 5 von 8, ~4.23 A"
+
+  # --- Stufe 6: 2.4 A ---
+  - von: ""                        # TODO Fenster 8
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 6 von 8, ~2.4 A"
+
+  # --- Stufe 7: 1.3 A - unterste TRAGENDE Stufe ---
+  # 0.0606 Vrms, also 5.5x der Leerlaufboden des Referenz-Builds (0.011).
+  # Bewusst nicht 0.78 A: das waeren 0.0356 Vrms und damit nur Faktor 3.2 -
+  # die Faustregel gerade eben erfuellt, ohne Reserve. Der Boden ist aber
+  # erst nach Nullmessung-Fenster 2 bekannt und kann bei anderer
+  # Verdrahtung hoeher liegen. 1.3 A traegt noch bei einem Boden bis
+  # 0.0202 Vrms. Gekostet hat das 3.5 % Sxx, also 1.8 % mehr
+  # Steigungsfehler - neben dem systematischen ~1 % des Shelly nichts.
+  #
+  # GEGENPROBE IN DER SITZUNG: nach Fenster 2 den groessten offenen
+  # Leerlaufwert mal 3 nehmen. Kommt mehr als 0.0606 Vrms heraus, ist auch
+  # diese Stufe zu niedrig - dann die Serie unten beschneiden statt sie
+  # hinterher schoenzurechnen.
+  - von: ""                        # TODO Fenster 9
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 7 von 8, ~1.3 A"
+
+  # --- Stufe 8: 0.27 A - Diagnosepunkt, NICHT tragend ---
+  # Liegt bei ~0.011-0.013 Vrms. Als Kalibrierpunkt zeigt er, ob die Gerade
+  # unten haelt - aber er ist der unzuverlaessigste des Satzes:
+  #   Zangenseite:    0.011 Vrms gegen 0.000-0.004 Leerlauf (Built-in), rund
+  #                   16 ADC-Stufen, Streuung ~1 %.
+  #   Referenzseite:  der Plug meldet in mA (CSV vom 26.09.: drei Nachkomma-
+  #                   stellen), die Rasterung ist also nicht das Problem. Wie
+  #                   genau er bei 0.27 A misst, sagt nur ein zweites Geraet.
+  # Im Bericht sein Residuum und ein "!" ansehen (ab 3 * RMSE). Geflaggt ->
+  # dieses Fenster auskommentieren und neu rechnen.
+  # Genauer wird er nur ueber `referenz_strom:` von Hand, gerechnet als
+  # W / V aus der Leistungsanzeige des Plug - lohnt nur, wenn die mehr
+  # effektive Aufloesung hat als die Stromanzeige.
+  - von: ""                        # TODO Fenster 10
+    bis: ""
+    kanaele: [0, 1, 2, 3, 4, 5]
+    windungen: 1
+    bemerkung: "Stufe 8 von 8, ~0.27 A, Diagnosepunkt"
+    # referenz_strom: 0.27

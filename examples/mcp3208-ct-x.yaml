@@ -1,0 +1,369 @@
+# ============================================================
+# One CT channel's readout - power, daily energy, status
+#
+# One !include per channel. The measuring channel itself is created
+# by the hub (mcp320x: channels:), see pve-energy-monitor.yaml.
+# This package only attaches to the `ctN_current` ID declared there.
+#
+# What is NOT in here any more and where it lives instead:
+#
+#   ADC sensor, ct_clamp        -> mcp320x: channels:
+#   sample_duration             -> mcp320x: defaults:
+#   calibration                 -> filters: on the channel
+#   ready gate (adc_ready)      -> mcp320x: settle_time:
+#
+# ------------------------------------------------------------
+# Per channel:
+# ------------------------------------------------------------
+#   packages:
+#     ct_ch0: !include
+#       file: usr/projects/mcp3208-ct-x.yaml
+#       vars:
+#           name_prefix: "PV"
+#           ch_id: "0"                 # must match the hub ID ctN_current
+#           device_id: "pv_energy_monitor"
+#           update_interval: "30s"     # ideally the sequencer's cycle time,
+#                                      # see the note below
+#           voltage_sensor_id: "grid_voltage_gartenhaus"
+#           mains_voltage: "230.0"     # fallback when the sensor has no value
+#
+# Everything under `substitutions:` below is a default. Override it
+# device-wide in the device YAML's own `substitutions:` block, or per
+# channel by passing it as a var above - a var beats the device block,
+# and the device block beats these defaults.
+#
+# ------------------------------------------------------------
+# Status codes
+# ------------------------------------------------------------
+# The numeric code is the source of truth; the text sensor is only a
+# translation of it, and power is gated on it. Automations should use
+# the code - it does not change when someone translates the labels.
+#
+#   0  no clamp connected      open input, picks up mains hum
+#   1  connected, idle         clamp fitted, no measurable current
+#   2  connected, active       current flowing
+#   3  RESERVED: jaw open      not detectable from RMS alone
+#   4  RESERVED: no conductor  not detectable from RMS alone
+#
+# 3 and 4 are reserved, not emitted. At 0 A they look exactly like 1:
+# an open jaw couples nothing in, and a missing conductor carries no
+# current. Telling them apart would need an injected test signal or a
+# second measurand. The numbers stay reserved so the enum does not
+# shift if that ever becomes possible.
+#
+# While the current is NAN (settling, see settle_time) nothing
+# publishes - better than a 0 that total_daily_energy sums up as a
+# real reading. Home Assistant shows `unknown` on its own, so there is
+# no sentinel code for it.
+#
+# ------------------------------------------------------------
+# The one threshold: connected_max, and it comes from the fit
+# ------------------------------------------------------------
+# A fitted clamp carrying no current reads EXACTLY zero. At ~8800 SPS
+# every sample of the window lands on the same ADC code, so
+# rms = sqrt(mean(x^2) - mean(x)^2) is 0 with no rounding left over.
+# Measured 2026-09-26 over 469 samples: 100 % exact zeros, standard
+# deviation 0.00000 Vrms.
+#
+# Run that zero through calibrate_linear and it comes out as the fit's
+# intercept, cal_b, again exactly. Confirmed in the log 2026-09-27:
+#
+#   raw 0.000 -> 0.073700 A   (cal_b 0.0737)
+#   raw 0.000 -> 0.049700 A   (cal_b 0.0497)
+#   raw 0.000 -> 0.036600 A   (cal_b 0.0366)
+#   raw 0.000 -> 0.043800 A   (cal_b 0.0438)
+#
+# So "the raw value is zero" and "the reading is cal_b" are the SAME
+# statement, and the threshold needs no measurement of its own:
+#
+#   connected_max = cal_b + 0.010
+#
+# With a fit through the origin (durch_ursprung in the job file, which is
+# the right model for a clamp - no current, no voltage) cal_b is 0 and
+# this collapses to 0.010 A on every channel.
+#
+# The margin is safe because the raw value is quantised: the next
+# distinguishable step is 0.001 Vrms, which lands at cal_b + 0.021.
+# 0.010 sits in the middle of a gap nothing can fall into.
+#
+#   <= connected_max  ->  1  connected, idle   (power gated to 0)
+#   >  connected_max  ->  2  active
+#
+# This is deliberately derived from the CALIBRATION, not from a zero
+# measurement, and that is the point:
+#
+#   - it cannot end up in the wrong unit. The old pair was measured in
+#     Vrms, and once calibrate_linear went onto the channel it silently
+#     became fourteen times too low - every open input then read as a
+#     real load. cal_b is by definition in the unit of the reading.
+#   - it needs no averaging window. The old connected_max had to
+#     separate "fitted" from "detached", and those two overlap sample by
+#     sample, which is what status_window was for. Against an exact zero
+#     there is nothing to average.
+#   - recalibrating updates it for free.
+#
+# ------------------------------------------------------------
+# What this gives up: detach detection
+# ------------------------------------------------------------
+# Code 0 is no longer emitted. An open input reads 0.008 - 0.011 Vrms
+# of mains pickup, which is above connected_max, so a pulled clamp
+# counts as a load and reports phantom power instead of announcing
+# itself.
+#
+# That is a deliberate trade, not an oversight. The two idle states are
+# only a few milliamps apart while a small real load sits in the same
+# place - at 0.275 A the raw value is 0.012, right next to an open
+# input's 0.011. Detection and resolution at the bottom are the same
+# measurement, so you get one or the other.
+#
+# An unpopulated channel should therefore be commented out in the hub's
+# channels: list rather than left running.
+#
+# To get detection back, give the status an uncalibrated twin to read
+# (status_source_suffix, see below). On the raw value the bands do
+# separate - exactly 0 against 0.008 - 0.011 - at the cost of one extra
+# sequencer slot per channel. detached_max and status_window below are
+# kept for that case and are unused otherwise.
+#
+# ------------------------------------------------------------
+# The status decides the dead band
+# ------------------------------------------------------------
+# Power and daily energy are 0 unless the code says 2. That kills the
+# idle jitter at its source: an unpopulated channel at 0.010 would
+# otherwise report 0.010 * 230 V = 2.3 W around the clock, and
+# total_daily_energy would bank it as real yield.
+#
+# Since 2026-09-27 the rule is the one threshold above: "not 2" means
+# "at or below connected_max".
+#
+# The price: connected_max is also the threshold above which any power gets
+# reported at all. With a fit through the origin that is 0.010 A, about
+# 2.4 W at 236 V, so the dead band costs nothing worth having - a fitted
+# idle clamp reads exactly 0.0 A. (On the bench. On an inverter the cable
+# itself carries a reactive idle current of ~0.27 A, which the hub channel
+# takes out with a quadrature filter; see pve-energy-monitor.yaml and
+# KALIBRIERUNG.md, "Ruhestrom am Einsatzort".) (Before the detach detection was dropped
+# the same role was played by detached_max, 0.4 - 0.9 A after calibration,
+# which swallowed 100 - 200 W of yield at dawn and dusk. detached_max and
+# status_window are kept only for the case of an uncalibrated twin, see
+# "Filters on the channel" below.)
+#
+# ------------------------------------------------------------
+# Filters on the channel, and status_source_suffix
+# ------------------------------------------------------------
+# calibrate_linear does NOT harm the detection. It is a monotonic
+# affine map - the bands merely move from Vrms into amperes, which is
+# why the calibration workbook computes connected_max/detached_max in
+# amperes too.
+#
+# What does destroy it is any FLATTENING filter - a noise floor
+# lambda, clamp, min or max. Those collapse the 0.003 and 0.010 bands
+# onto one value. They are also unnecessary: the dead band above
+# already does that job, downstream of the detection.
+#
+# If you still want to experiment with filters on the channel, give
+# the status its own untouched reading. Declare a twin on the same
+# channel number and point the status at it:
+#
+#   # in the hub, next to the measuring channel:
+#   - {channel: 0, id: ct0_raw, internal: true}
+#
+#   # at that channel's !include:
+#   status_source_suffix: "raw"
+#
+# Each entry gets its own MCP320XSensor, its own ct_clamp and its own
+# sequencer slot, so eight twins double the burst from 2 s to 4 s per
+# cycle. Only add the ones you actually need.
+#
+# ------------------------------------------------------------
+# Timing
+# ------------------------------------------------------------
+# The status code is the only poller here; the text sensor and power
+# are published from its on_value. That keeps all three consistent and
+# avoids them drifting apart through ESPHome's random poller offsets.
+#
+# update_interval should match the sequencer's cycle time, or readings
+# get taken twice or not at all.
+#
+# Detecting a plug or unplug therefore takes one sequencer cycle plus
+# one poll interval - with both at 15 s, that is 15 - 30 s. A channel
+# is measured once per cycle; that is the floor.
+#
+# That second interval is why each channel carries:
+#
+#   on_value:
+#     - component.update: ct<N>_status_code
+#
+# It costs one line and removes the lag entirely. The status template
+# used to be a poller of its own, knowing nothing about when the
+# sequencer measured the channel - so power lagged by up to a full
+# cycle and, worse, was computed from whatever the current happened to
+# be at poll time rather than from the measurement that caused it. That
+# is what produced 114.67 W next to 0.212 A in the log of 2026-09-27:
+# two different measurements standing side by side.
+#
+# Forking ct_clamp would have been the expensive answer - it is upstream
+# code this repository tracks, and power is I x U, which gains no
+# accuracy from sitting closer to the RMS. A hub channel is built from
+# sensor.sensor_schema(), so it takes on_value like any sensor (README,
+# "CT channels on the hub"), and component.update makes the template
+# evaluate and publish right there.
+#
+# The poll stays as a heartbeat. Forget the trigger on one channel and
+# that channel would otherwise go silent, which is the kind of failure
+# that takes a week to notice.
+#
+# NOT VERIFIED HERE - ESPHome is not installed. Run `esphome config`
+# before flashing; if on_value is rejected on a channel, the poll alone
+# still works and the only loss is the latency.
+#
+# The duty-cycle sum from BENCHMARK.md does not apply here. Without a
+# sequencer it reads `N_channels x sample_duration / update_interval`,
+# because every channel measures whenever its own poller fires. With
+# one, only ever one channel measures at a time: the round is a burst of
+# `slot x channel count` inside the cycle - eight channels at 450 ms is
+# 3.6 s, so 24 % of a 15 s cycle. The component warns above 25 %.
+#
+# Left out `update_interval` entirely and the rounds run back to back
+# instead, at `sample_duration / slot` for good - 400/450 is 89 %, which
+# is a different thing from a short burst and warns accordingly.
+#
+# What still applies is the other half: N = SPS x sample_duration, and
+# the error goes as 1/sqrt(N). At 8800 SPS over 400 ms that is 3520
+# samples, roughly 1.7 %; at 200 ms it was 1760 and ~2.4 %. See the
+# rating scale in BENCHMARK.md, and keep the rate constant once
+# calibrated - changing the window invalidates the fit.
+#
+# sample_duration should also be a whole number of mains periods, 20 ms
+# at 50 Hz. The component checks that against `mains_frequency:`.
+# ============================================================
+
+substitutions:
+  # ---- Where the dead band starts ----
+  # cal_b + 0.010 for this channel, from the calibration - NOT measured
+  # separately, see the header. cal_from_csv.py emits it per channel.
+  #
+  # This default is for an UNCALIBRATED channel, where the reading is
+  # Vrms and a fitted idle clamp sits at 0.000: 0.006 is then the same
+  # "just above zero". Once calibrate_linear goes on the channel, this
+  # value must be replaced or the dead band ends up far too low.
+  connected_max: "0.006"
+
+  # ---- Unused unless the status reads an uncalibrated twin ----
+  # Only meaningful together with status_source_suffix pointing at a raw
+  # channel; on the calibrated value an open input cannot be told from a
+  # small load. Kept so switching detection back on is a var, not a patch.
+  detached_max: "0.015"           # up to here: no clamp; above: active
+  status_window: "14"             # polls the idle decision averages over
+
+  # ---- Where the status reads from ----
+  # Suffix of the ID the status reads: ct<ch_id>_<suffix>. Defaults to
+  # the measuring channel itself; set it to an unfiltered twin if you
+  # put flattening filters on the channel - see above.
+  #
+  # A suffix, not a full ID, and that is deliberate: this block is
+  # merged into the device's global substitutions, where ${ch_id} is
+  # already resolved. A default of "ct${ch_id}_current" would collapse
+  # to whichever include was merged last, and every channel would
+  # silently read the same one. The suffix carries no ${ch_id}, so the
+  # ID is assembled in the body where the per-include context applies.
+  status_source_suffix: "current"
+
+  # ---- Status labels ----
+  status_text_0: "Not connected"
+  status_text_1: "Connected (idle)"
+  status_text_2: "Active"
+
+  # ---- Expose the numeric code to Home Assistant? ----
+  status_code_internal: "true"    # "false" publishes it as its own entity
+
+sensor:
+  # ---- Apparent power ----
+  # Published from the status code below, not polled.
+  #
+  # Note: this is apparent power. Grid-tied inverters feed in at a power
+  # factor close to 1, so the error stays small - it is still not good
+  # enough for billing.
+  - platform: template
+    name: "${name_prefix} ${ch_id} Power"
+    id: ct${ch_id}_power
+    device_id: ${device_id}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 0
+
+  # ---- Daily energy (needs a time: source in the device YAML) ----
+  - platform: total_daily_energy
+    name: "${name_prefix} ${ch_id} Energy Today"
+    id: ct${ch_id}_energy
+    device_id: ${device_id}
+    power_id: ct${ch_id}_power
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # ---- Clamp status, numeric ----
+  # Language-independent, the only place the thresholds are applied, and
+  # the single source that drives the text sensor and power.
+  #
+  # Normally it does not run on its own schedule: the CHANNEL fires it
+  # through `on_value: - component.update:` the moment a new current is
+  # published, so power carries the measurement that caused it and
+  # appears with it. See "Timing" in the header.
+  #
+  # update_interval stays as a HEARTBEAT, not as the working path. Wire
+  # the trigger up wrongly - or forget it on a channel - and without it
+  # this sensor would simply go quiet, which is the kind of silence that
+  # takes a week to notice. At 15 s the cost of keeping it is one extra
+  # evaluation of a two-line lambda.
+  - platform: template
+    name: "${name_prefix} ${ch_id} Status Code"
+    id: ct${ch_id}_status_code
+    device_id: ${device_id}
+    internal: ${status_code_internal}
+    accuracy_decimals: 0
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(ct${ch_id}_${status_source_suffix}).state;
+      if (std::isnan(i)) return {};
+
+      // A fitted clamp carrying nothing reads exactly zero, which comes out
+      // of calibrate_linear as exactly cal_b. connected_max is cal_b plus a
+      // margin smaller than one quantisation step, so this is an exact test,
+      // not an estimate - no averaging, and the decision is immediate.
+      if (i <= ${connected_max}) return 1;   // connected, idle
+      return 2;                              // current flowing
+
+      // Code 0 (no clamp) is not reachable from the calibrated value; see
+      // "What this gives up" in the header.
+    on_value:
+      - text_sensor.template.publish:
+          id: sct_status_ch${ch_id}
+          state: !lambda |-
+            switch ((int) x) {
+              case 0: return {"${status_text_0}"};
+              case 1: return {"${status_text_1}"};
+              case 2: return {"${status_text_2}"};
+            }
+            return {};
+      - sensor.template.publish:
+          id: ct${ch_id}_power
+          state: !lambda |-
+            if ((int) x != 2) return 0.0f;   // not active -> no power
+            const float i = id(ct${ch_id}_current).state;
+            if (std::isnan(i)) return 0.0f;
+            const float u = id(${voltage_sensor_id}).state;
+            return i * (std::isnan(u) ? ${mains_voltage}f : u);
+
+text_sensor:
+  # ---- Clamp status, translated ----
+  # Published from the status code above, not polled. Change the wording
+  # through the status_text_* substitutions, never in here.
+  - platform: template
+    name: "${name_prefix} ${ch_id} Status"
+    id: sct_status_ch${ch_id}
+    device_id: ${device_id}
+    icon: "mdi:power-plug"

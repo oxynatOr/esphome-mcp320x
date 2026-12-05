@@ -1,0 +1,407 @@
+# ============================================================
+# One CT channel on ESPHome's BUILT-IN mcp3204 component
+#
+# This is the variant for people who do not want an external
+# component. It needs nothing but stock ESPHome: the hub is
+# `mcp3204:`, and this package creates the ADC sampler, the
+# ct_clamp, power, daily energy and the status for one channel.
+#
+# The sibling file mcp3208-ct-x.yaml is the same readout for the
+# `mcp320x` component in this repository, where the hub creates the
+# channels itself. Use that one if you can.
+#
+# Despite the name, `mcp3204` drives an MCP3208 completely: its
+# `number:` accepts 0..7 and read_data() puts the value straight into
+# D2..D0. Only the four-channel limit of the smaller chip is missing,
+# so nothing stops you asking for channel 7 on an MCP3204 and getting
+# nonsense back.
+#
+# Single-ended only. CT clamps hang off a mid-rail divider, and
+# upstream's differential mode numbers the inputs differently
+# (`number` is then the raw selection code, with the odd values
+# swapping IN+ and IN-), which would make `ch_id` mean two things.
+#
+# ------------------------------------------------------------
+# What this variant does NOT have
+# ------------------------------------------------------------
+# The built-in component has no sequencer, no settle_time, no
+# `channels:`/`defaults:` and no datasheet validation of data_rate or
+# spi_mode. That costs real accuracy, so read this before relying on
+# the numbers:
+#
+#   * Sampling rate. Components that sample in loop() issue one SPI
+#     read per loop iteration for their whole measuring window, and
+#     ESPHome gives every poller a random start offset at boot. n
+#     overlapping windows divide the rate by n. Measured on the
+#     reference build: ~3400 SPS for one channel alone, but a median
+#     of ~1800 SPS across eight, with single channels down at 855 SPS.
+#
+#   * That biases the reading UPWARDS. ct_clamp averages over the
+#     window to remove the 1.65 V mid-rail offset before computing the
+#     RMS; too few samples and the average does not converge, so the
+#     residual offset leaks in. Correlation between rate and reported
+#     value over 87 readings: r = -0.946. The error is one-sided.
+#
+#   * Mitigation: stagger `update_interval` per channel so the windows
+#     drift apart instead of locking into a fixed overlap - 30s, 31s,
+#     32s, ... That lifted the median to ~2980 SPS. It spreads the loss
+#     around rather than removing it; the sequencer in mcp320x reaches
+#     ~8800 SPS with no channel below 8000.
+#
+#   * Apply upstream/mcp3204-single-transaction.patch if you can. It
+#     collapses three SPI transactions per conversion into one and is
+#     worth a factor of ~2.9 on its own (336 us -> 115 us per sample).
+#
+# MEASURE YOUR OWN THRESHOLDS for this configuration. The defaults
+# below come from a build running the sequencer; at a third of the
+# sample rate the idle levels sit higher, and connected_max/
+# detached_max move with them.
+#
+# ------------------------------------------------------------
+# Duty cycle and accuracy - two separate sums
+# ------------------------------------------------------------
+# These answer different questions, and the single-transaction SPI fix
+# only touches the second one.
+#
+# 1) How much of the loop goes into measuring:
+#
+#      Duty = N_channels x sample_duration / update_interval
+#
+#    Eight channels at 400 ms every 15 s is 21 %. This is wall-clock
+#    occupancy, so the SPI fix changes nothing here - a 400 ms window
+#    stays 400 ms however fast the bus is. From BENCHMARK.md:
+#    8 x 500 ms / 5 s = 80 % starves Wi-Fi and the API, 27 % is
+#    workable, and at 100 % the windows must overlap permanently.
+#
+#    It is a floor, not a guarantee: even at 5 % the random poller
+#    offsets can line two windows up. Staggering the intervals makes
+#    them drift through each other instead of locking together.
+#
+# 2) How good one reading is:
+#
+#      N = SPS x sample_duration,   error ~ 1/sqrt(N)
+#
+#    This is the half the SPI fix improves. At 400 ms:
+#      3400 SPS -> 1360 samples -> ~2.7 %   (three transactions)
+#      8800 SPS -> 3520 samples -> ~1.7 %   (one transaction)
+#    The rating scale in BENCHMARK.md puts numbers on the rest. Those
+#    rates are for ONE channel sampling alone; without a sequencer the
+#    windows overlap and the median across eight was ~1800 SPS, so
+#    expect roughly 720 samples and ~3.7 % in that case.
+#
+#    sample_duration should be a whole number of mains periods - 20 ms
+#    at 50 Hz, so 400 ms is 20 of them. A leftover part-cycle keeps the
+#    DC offset from averaging out and skews the RMS.
+#
+#    Whatever you settle on, keep it CONSTANT: a calibration taken at
+#    4000 SPS is only valid at 4000 SPS.
+#
+# ------------------------------------------------------------
+# The hub, once per chip in the device YAML
+# ------------------------------------------------------------
+#   spi:
+#     clk_pin: GPIO8
+#     mosi_pin: GPIO10
+#     miso_pin: GPIO9
+#
+#   mcp3204:
+#     - id: adc_hub
+#       cs_pin: GPIO1
+#       reference_voltage: 3.3V
+#       data_rate: 1MHz     # 2 MHz only applies from VDD = 5 V; at
+#                           # 3.3 V the interpolated limit is ~1.2 MHz.
+#                           # Not validated here - the built-in
+#                           # component accepts anything SPI accepts.
+#
+# ------------------------------------------------------------
+# Per channel
+# ------------------------------------------------------------
+#   packages:
+#     ct_ch0: !include
+#       file: usr/projects/mcp3208-ct.yaml
+#       vars:
+#           name_prefix: "PV"
+#           ch_id: "0"                 # ADC channel AND the ID suffix
+#           adc_id: "adc_hub"
+#           device_id: "pv_energy_monitor"
+#           update_interval: "15s"     # stagger these, see above
+#           voltage_sensor_id: "grid_voltage_gartenhaus"
+#           mains_voltage: "230.0"     # fallback when the sensor has no value
+#
+# Everything under `substitutions:` below is a default. Override it
+# device-wide in the device YAML's own `substitutions:` block, or per
+# channel by passing it as a var above - a var beats the device block,
+# and the device block beats these defaults.
+#
+# ------------------------------------------------------------
+# Calibration
+# ------------------------------------------------------------
+# cal_b and cal_m_plus_b are the two points of the fitted line, exactly
+# as the calibration workbook emits them: the value at 0.0 Vrms and the
+# value at 1.0 Vrms. Two points pin a line, so there is no reason to
+# carry the raw measurement points into the binary.
+#
+# The defaults 0.0 and 1.0 are the identity, i.e. uncalibrated - the
+# sensor then reports Vrms while claiming the unit A. The unit lies
+# until you fill these in.
+#
+# More load levels do NOT mean more datapoints here. The workbook fits
+# all of them by least squares and emits the same two endpoints, so
+# seven measurement points and seventy both come out as two lines. A
+# third datapoint would only be justified by demonstrable curvature,
+# and the workbook's per-load-band residuals are what tell you that -
+# R2 happily stays above 0.999 on a bent curve.
+#
+# If it ever does bend, the tool is calibrate_polynomial with
+# `degree: 2`, not more calibrate_linear points: under `method: exact`
+# those become piecewise segments with a kink at every point.
+#
+# ------------------------------------------------------------
+# Settling after boot
+# ------------------------------------------------------------
+# There is no settle_time here, so the first readings are whatever the
+# analog chain happens to be doing while its coupling capacitor
+# charges. If that matters, add the gate once in the device YAML:
+#
+#   globals:
+#     - id: adc_ready
+#       type: bool
+#       restore_value: false
+#       initial_value: "false"
+#
+#   esphome:
+#     on_boot:
+#       - delay: 3s
+#       - lambda: 'id(adc_ready) = true;'
+#
+# and pass `ready_condition: "id(adc_ready)"` to every include. Until
+# it flips, nothing publishes - better than a 0 that
+# total_daily_energy sums up as real yield. The default "true" compiles
+# the check away.
+#
+# ------------------------------------------------------------
+# Status codes
+# ------------------------------------------------------------
+# The numeric code is the source of truth; the text sensor is only a
+# translation of it, and power is gated on it. Automations should use
+# the code - it does not change when someone translates the labels.
+#
+#   0  no clamp connected      open input, picks up mains hum
+#   1  connected, idle         clamp fitted, no measurable current
+#   2  connected, active       current flowing
+#   3  RESERVED: jaw open      not detectable from RMS alone
+#   4  RESERVED: no conductor  not detectable from RMS alone
+#
+# ------------------------------------------------------------
+# Thresholds - note the order, it is NOT monotonic
+# ------------------------------------------------------------
+# A channel WITH a clamp reads LOWER than one without. An open input
+# hangs off the mid rail through 100 kOhm only and acts as a
+# high-impedance antenna for mains hum; a fitted clamp loads that node
+# with its own few hundred ohms and damps the pickup away.
+#
+#   0.000 .. connected_max        ->  1  connected, idle
+#   connected_max .. detached_max ->  0  no clamp
+#   > detached_max                ->  2  active
+#
+# The values apply to whatever arrives at the sensor - which is AFTER
+# calibrate_linear, so in amperes once cal_b/cal_m_plus_b are filled
+# in, and in Vrms before that. Because of that they belong PER CHANNEL,
+# on the include's vars: each channel carries its own offset b, and b
+# spreads wider between channels than the gap between the two idle
+# bands. See connected_max in the substitutions below.
+#
+# The two IDLE bands are decided on a mean over status_window polls,
+# not on one sample - on the sequencer a single sample cannot tell them
+# apart, because both read exactly 0 some of the time. Code 2 is
+# decided on the raw value and is not delayed.
+#
+# Power and daily energy are 0 unless the code says 2, which kills the
+# idle jitter at its source. detached_max is therefore also the
+# threshold above which any power is reported at all.
+#
+# That cuts both ways, so know where your floor sits. On the reference
+# build (20.73 A/Vrms) a 0.2 A load produces ~0.0077 Vrms - inside the
+# 0.008 - 0.011 band of an OPEN input. Such a load is therefore not
+# distinguishable from an unplugged clamp, and with detached_max at
+# 0.3645 A it reports code 0 and 0 W.
+#
+# It still makes a fine calibration point - it is the one that shows
+# whether the line holds at the bottom end. Just read its residual: at
+# 0.0077 Vrms against a 0.002 - 0.004 noise floor the signal is only a
+# factor of 2.5 up, so it is the least reliable point of the set.
+# ============================================================
+
+substitutions:
+  # ---- Sampling ----
+  # Prefixed because a package's substitutions are merged into the
+  # device's global block, where a name as generic as sample_duration
+  # would happily collide with another package's.
+  mct_sample_duration: "400ms"    # 20 mains cycles at 50 Hz
+
+  # ---- Calibration: two points on the fitted line ----
+  cal_b: "0.0"                    # value at 0.0 Vrms
+  cal_m_plus_b: "1.0"             # value at 1.0 Vrms (identity = uncalibrated)
+
+  # ---- Plug detection. MEASURE THESE for your configuration ----
+  # PER CHANNEL, as vars on this include - not device-wide. The thresholds
+  # bite AFTER calibrate_linear, so in amperes, where every channel carries
+  # its own offset b. Measured 2026-09-26 on a sequencer build, b spread from
+  # 0.0366 to 0.0737 A across six channels, which is wider than the whole
+  # distance between "fitted" and "detached": one shared pair put four
+  # channels' detached state below another channel's fitted state.
+  # cal_from_csv.py prints a pair per channel and says so.
+  #
+  # NOTE, since 2026-09-27: the tool only EMITS connected_max as a var,
+  # derived from the fit as cal_b + 0.010. That shortcut is a SEQUENCER
+  # property - there a fitted idle clamp reads exactly 0.000 Vrms, so the
+  # calibrated value is exactly cal_b. Here the channels share the loop
+  # and the RMS keeps a residual offset (0.000 - 0.004 measured), so the
+  # shortcut does NOT hold and the emitted connected_max is too tight.
+  # For this variant take both thresholds from the zero-measurement block
+  # the report prints as comments, and keep status_window.
+  connected_max: "0.006"          # up to here: clamp fitted, idle
+  detached_max: "0.015"           # up to here: no clamp; above: active
+
+  # ---- How many polls the idle decision averages over ----
+  # A single sample cannot tell "fitted" from "detached" on the sequencer: a
+  # fitted clamp damps the hum below one ADC LSB, so its RMS is exactly 0 -
+  # and an open input reads exactly 0 too, in 6 to 36 % of the samples
+  # (measured 2026-09-26). Only the mean separates the bands. 14 polls put the
+  # gap two standard errors wide; 4 would be the bare minimum. At 15 s per
+  # poll that is a 210 s delay on plug detection, which nothing depends on.
+  # "Active" is NOT delayed - see the lambda.
+  # cal_from_csv.py computes the value this needs and prints it.
+  status_window: "14"
+
+  # ---- Settling gate, see the header ----
+  ready_condition: "true"
+
+  # ---- Status labels ----
+  status_text_0: "Not connected"
+  status_text_1: "Connected (idle)"
+  status_text_2: "Active"
+
+  # ---- Expose the numeric code to Home Assistant? ----
+  status_code_internal: "true"    # "false" publishes it as its own entity
+
+sensor:
+  # ---- The sampling source ----
+  # Never polls on its own: ct_clamp drives it through sample().
+  - platform: mcp3204
+    mcp3204_id: ${adc_id}
+    id: ct${ch_id}_adc
+    number: ${ch_id}
+    internal: true
+    update_interval: never
+
+  # ---- RMS current ----
+  - platform: ct_clamp
+    name: "${name_prefix} ${ch_id} Current"
+    id: ct${ch_id}_current
+    sensor: ct${ch_id}_adc
+    device_id: ${device_id}
+    sample_duration: ${mct_sample_duration}
+    update_interval: ${update_interval}
+    accuracy_decimals: 3
+    filters:
+      # Two points, whatever the number of load levels behind them.
+      - calibrate_linear:
+          - 0.0 -> ${cal_b}
+          - 1.0 -> ${cal_m_plus_b}
+
+  # ---- Apparent power ----
+  # Published from the status code below, not polled.
+  #
+  # Note: this is apparent power. Grid-tied inverters feed in at a power
+  # factor close to 1, so the error stays small - it is still not good
+  # enough for billing.
+  - platform: template
+    name: "${name_prefix} ${ch_id} Power"
+    id: ct${ch_id}_power
+    device_id: ${device_id}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 0
+
+  # ---- Daily energy (needs a time: source in the device YAML) ----
+  - platform: total_daily_energy
+    name: "${name_prefix} ${ch_id} Energy Today"
+    id: ct${ch_id}_energy
+    device_id: ${device_id}
+    power_id: ct${ch_id}_power
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # ---- Clamp status, numeric ----
+  # The only poller here; it publishes the text sensor and power from
+  # its on_value, so all three stay consistent instead of drifting
+  # apart through ESPHome's random poller offsets.
+  - platform: template
+    name: "${name_prefix} ${ch_id} Status Code"
+    id: ct${ch_id}_status_code
+    device_id: ${device_id}
+    internal: ${status_code_internal}
+    accuracy_decimals: 0
+    update_interval: ${update_interval}
+    lambda: |-
+      if (!(${ready_condition})) return {};
+      const float i = id(ct${ch_id}_current).state;
+      if (std::isnan(i)) return {};
+
+      // A real load is an order of magnitude above both idle bands, so it
+      // needs no averaging and must not wait for one - power is published
+      // from this code, and delaying it would delay the energy counter.
+      if (i > ${detached_max}) return 2;     // current flowing
+
+      // Below that the two idle bands overlap sample by sample: a fitted
+      // clamp reads exactly 0, and an open input does too, part of the time.
+      // Only the mean over several polls separates them. Kept here rather
+      // than in a filtered mirror sensor so this stays the only poller -
+      // a second one would drift against it through ESPHome's poller
+      // offsets, and the current sensor itself must stay unfiltered because
+      // power and energy read from it.
+      static float buf[${status_window}] = {};
+      static uint8_t fill = 0, pos = 0;
+      buf[pos] = i;
+      pos = (pos + 1) % ${status_window};
+      if (fill < ${status_window}) fill++;
+      if (fill < ${status_window}) return {};   // not enough yet, stay silent
+      float sum = 0.0f;
+      for (uint8_t k = 0; k < fill; k++) sum += buf[k];
+      const float avg = sum / fill;
+
+      if (avg <= ${connected_max}) return 1;   // clamp damps the hum away
+      return 0;                                // open input, hum pickup
+    on_value:
+      - text_sensor.template.publish:
+          id: sct_status_ch${ch_id}
+          state: !lambda |-
+            switch ((int) x) {
+              case 0: return {"${status_text_0}"};
+              case 1: return {"${status_text_1}"};
+              case 2: return {"${status_text_2}"};
+            }
+            return {};
+      - sensor.template.publish:
+          id: ct${ch_id}_power
+          state: !lambda |-
+            if ((int) x != 2) return 0.0f;   // not active -> no power
+            const float i = id(ct${ch_id}_current).state;
+            if (std::isnan(i)) return 0.0f;
+            const float u = id(${voltage_sensor_id}).state;
+            return i * (std::isnan(u) ? ${mains_voltage}f : u);
+
+text_sensor:
+  # ---- Clamp status, translated ----
+  # Published from the status code above, not polled. Change the wording
+  # through the status_text_* substitutions, never in here.
+  - platform: template
+    name: "${name_prefix} ${ch_id} Status"
+    id: sct_status_ch${ch_id}
+    device_id: ${device_id}
+    icon: "mdi:power-plug"

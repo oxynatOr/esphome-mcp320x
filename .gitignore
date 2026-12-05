@@ -1,0 +1,191 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Hide sublime text stuff
+*.sublime-project
+*.sublime-workspace
+
+# Intellij Idea
+.idea
+
+# Eclipse
+.project
+.cproject
+.pydevproject
+.settings/
+
+# Vim
+*.swp
+
+# Hide some OS X stuff
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+
+# Thumbnails
+._*
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.coverage
+.coverage.*
+.cache
+.esphome
+nosetests.xml
+coverage.xml
+cov.xml
+*.cover
+.hypothesis/
+.pytest_cache/
+
+# Translations
+*.mo
+*.pot
+
+# pyenv
+.python-version
+
+# asdf
+.tool-versions
+
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+venv-*/
+
+# mypy
+.mypy_cache/
+
+.pioenvs
+.piolibdeps
+.pio
+.vscode/
+!.vscode/tasks.json
+CMakeListsPrivate.txt
+CMakeLists.txt
+
+# User-specific stuff:
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/dictionaries
+
+# Sensitive or high-churn files:
+.idea/**/dataSources/
+.idea/**/dataSources.ids
+.idea/**/dataSources.xml
+.idea/**/dataSources.local.xml
+.idea/**/dynamic.xml
+
+# CMake
+cmake-build-*/
+
+CMakeCache.txt
+CMakeFiles
+CMakeScripts
+Testing
+Makefile
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+CTestTestfile.cmake
+/*.cbp
+
+.clang_complete
+.gcc-flags.json
+
+config/
+tests/build/
+tests/.esphome/
+/.temp-clang-tidy.cpp
+/.temp/
+.pio/
+
+sdkconfig.*
+!sdkconfig.defaults
+
+.tests/
+
+
+/managed_components
+
+api-docs/
+
+# Persoenliche Kalibrier-Arbeitsmappe (deutsch, nicht Teil des Repos).
+# Der Praefix faengt auch die Sperrdateien, die Excel daneben anlegt.
+*Kalibrierung*.xlsx
+
+# Excel-Sperrdateien allgemein
+~$*
+
+# Kalibrierung: die Werkzeuge SIND getrackt - sie sind der Weg zur Kennlinie,
+# die im Geraet landet. Draussen bleibt nur, was Messdaten, Zugangsdaten oder
+# Arbeitsstaende sind.
+# Eine Messung = ein Ordner unter kalibrierungen/: job.yaml, csv/, das
+# ausgefuellte Protokoll, Bericht, YAML-Block und JSON liegen beieinander.
+# Alles davon ist Messdatum eines einzelnen Geraetes und gehoert nicht ins
+# Repo - die VORLAGEN unter kalibrierung-tools/vorlagen/ sind getrackt.
+kalibrierungen/
+export/
+alte_csv/
+# Sicherheitsnetz: vorlagen/ ist getrackt, dort ist schon einmal ein
+# CSV-Abruf gelandet. Messdaten gehoeren nach kalibrierungen/.
+kalibrierung-tools/vorlagen/csv/
+kalibrierung-tools/vorlagen/*.csv
+MESSPROTOKOLL-*.docx
+
+# Haende des Nutzers: nichts davon gehoert in einen Commit.
+_deleteme_/
+__mergeme__/
+
+# Zugangsdaten - unabhaengig vom Ablageort, damit ein Verschieben
+# den Schutz nicht aufhebt.
+*token*.txt
+secrets.yaml
+
+# Verlauf-Exporte aus Home Assistant (ha_verlauf.py, ha_fetch.py): Messdaten
+# und Entitaetsnamen eines einzelnen Hauses. Nie committen, nie pushen - egal,
+# wo sie landen.
+ha-verlauf-*.csv
+kalibrierung-tools/*.csv
+
+# Datenblatt und Application Note gehoeren Microchip. Lokal behalten, aber
+# nicht weiterverteilen; das README verlinkt die Originale.
+docs/*.pdf
+
+# Eigene Entity-Namen fuer ha_verlauf.py (Vorlage: entitaeten.beispiel.json)
+entitaeten.local.json

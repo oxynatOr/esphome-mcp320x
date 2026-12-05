@@ -1,0 +1,95 @@
+# ============================================================
+# UNKALIBRIERT - der channels:-Block fuer die Messsitzung
+#
+# Vor jeder Kalibrierung einsetzen und flashen. Danach meldet jeder Kanal
+# den ROHEN Effektivwert in Volt, und genau den braucht der Fit.
+#
+# WARUM DAS SEIN MUSS: bleibt die alte Kennlinie drauf, kalibrierst du auf
+# deine eigene Gerade. Der Fit sieht dann eine Steigung nahe 1.0 und einen
+# Achsenabschnitt nahe 0 - das Ergebnis sieht sogar gut aus, ist aber die
+# Identitaet und nicht die Zange. cal_from_csv.py faengt den Fall ueber
+# max_vrms ab (mehr als 2 Vrms kann es physikalisch nicht sein), aber erst
+# beim Auswerten. Dann ist die Sitzung schon gelaufen.
+#
+# Die Einheit steht waehrenddessen falsch dran: 'A' im YAML, Volt in der
+# Anzeige. Das ist so gewollt und dauert nur die Sitzung lang.
+#
+# ------------------------------------------------------------
+# Einsetzen
+# ------------------------------------------------------------
+# Ersetzt channels: im mcp320x-Hub. Danach mit kalibrier-packages.yaml
+# zusammen flashen - die Schwellen dort gehoeren zu diesem Zustand.
+#
+# ANPASSEN, bevor du das nimmst:
+#   - name:        muss zu dem passen, was das Geraet heute meldet.
+#                  Ein falsches Praefix benennt jede Entity um, Home
+#                  Assistant legt neue an, und Verlauf, Dashboards und
+#                  Energie-Statistik zeigen auf die alten.
+#   - force_update: nur mitnehmen, wenn dein Hub es schon traegt.
+#   - Kanalzahl:   unbestueckte Kanaele auskommentieren, hier UND im
+#                  packages:-Block. Sie kosten einen Sequencer-Slot und
+#                  liefern nichts ausser Einstreuung.
+#
+# NICHT ANFASSEN waehrend der Sitzung: sample_duration, slot, data_rate,
+# reference_voltage. Der Messwert haengt an der Zahl der Wandlungen im
+# Fenster - aendert sich davon eines, ist die Messung wertlos.
+# ============================================================
+
+    channels:
+      # Keine filters: - das ist der ganze Punkt. Ein noise_floor oder
+      # clamp waere hier besonders schaedlich: er wuerde gerade die
+      # niedrigen Stufen flachdruecken, also die Punkte, die die
+      # Kennlinie spaeter pruefen sollen.
+      # on_value laesst Status und Leistung MIT der Messung erscheinen,
+      # statt auf den naechsten eigenen Poll zu warten. Gehoert auch in
+      # die Messsitzung: der Bericht liest zwar nur ctN_current, aber
+      # eine Konfiguration, die sich hier vom Betrieb unterscheidet,
+      # ist eine Fehlerquelle mehr.
+      - channel: 0
+        id: ct0_current
+        name: "CH 0 Current"
+        force_update: "${mct_force_update}"
+        on_value:
+          - component.update: ct0_status_code
+      - channel: 1
+        id: ct1_current
+        name: "CH 1 Current"
+        force_update: "${mct_force_update}"
+        on_value:
+          - component.update: ct1_status_code
+      - channel: 2
+        id: ct2_current
+        name: "CH 2 Current"
+        force_update: "${mct_force_update}"
+        on_value:
+          - component.update: ct2_status_code
+      - channel: 3
+        id: ct3_current
+        name: "CH 3 Current"
+        force_update: "${mct_force_update}"
+        on_value:
+          - component.update: ct3_status_code
+      - channel: 4
+        id: ct4_current
+        name: "CH 4 Current"
+        force_update: "${mct_force_update}"
+        on_value:
+          - component.update: ct4_status_code
+      - channel: 5
+        id: ct5_current
+        name: "CH 5 Current"
+        force_update: "${mct_force_update}"
+        on_value:
+          - component.update: ct5_status_code
+      # - channel: 6
+      #   id: ct6_current
+      #   name: "CH 6 Current"
+      #   force_update: "${mct_force_update}"
+      #   on_value:
+      #     - component.update: ct6_status_code
+      # - channel: 7
+      #   id: ct7_current
+      #   name: "CH 7 Current"
+      #   force_update: "${mct_force_update}"
+      #   on_value:
+      #     - component.update: ct7_status_code

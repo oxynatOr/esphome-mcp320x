@@ -1,0 +1,404 @@
+# ============================================================
+# Filtervergleich - sieben Korrekturen auf demselben Messwert
+#
+# Zweck: entscheiden, nicht argumentieren. Es gibt bis heute keinen
+# GEMESSENEN Vergleich zwischen quadratischem Abzug, linearem Abzug und
+# reiner Totzone - nur Herleitungen, und die lagen in diesem Projekt schon
+# zweimal daneben (erst bei der Kruemmung, dann beim Ruhestrom).
+#
+# Eingesetzt wird das je Testkanal einmal, zusaetzlich zum normalen Paket:
+#
+#   ct_test0: !include
+#     file: usr/projects/mcp3208-ct-filtertest.yaml
+#     vars:
+#       ch_id: "0"
+#       quelle: "ct0_kal"          # Zwillingskanal, kalibriert, UNkorrigiert
+#       ...
+#
+# ------------------------------------------------------------
+# Woher die Werte kommen
+# ------------------------------------------------------------
+# Alle sieben rechnen aus DEMSELBEN Messwert - einem Zwillingskanal auf
+# derselben channel:-Nummer, der nur calibrate_linear traegt und sonst
+# nichts. Damit sind die Varianten Sample fuer Sample vergleichbar; jeder
+# Unterschied ist die Rechnung und nicht die Messung.
+#
+# Der Zwilling kostet einen Sequencer-Slot. Zwei Testkanaele heben die
+# Auslastung von 18 % auf 24 %, die Komponente warnt ab 25 %.
+#
+# ------------------------------------------------------------
+# Was verglichen wird
+# ------------------------------------------------------------
+#   roh              x                               Kontrolle
+#   quad_fit         sqrt(x^2 - i0_fit^2), Totzone   heutiger Stand
+#   quad_nacht       sqrt(x^2 - i0_nacht^2), Totzone Stand davor
+#   quad_ohne_marge  sqrt(max(0, x^2 - i0_fit^2))    trennt Abzug von Marge
+#   linear_nacht     max(0, x - i0_nacht)            linear, gemessen
+#   linear_fit       max(0, x - lin_fit)             linear, gefittet
+#   totzone          x <= s ? 0 : x                  IotaWatt-Art
+#
+# linear_fit ist der wichtigste Eintrag. Ohne ihn vergleicht der Test zwei
+# Dinge auf einmal - linear gegen quadratisch UND gemessen gegen gefittet -
+# und am Ende waere nicht zu sagen, woran es lag.
+#
+# ------------------------------------------------------------
+# Das Urteil ist die TAGESENERGIE, nicht der Momentanwert
+# ------------------------------------------------------------
+# Der Wechselrichter meldet in 0.1-A-Schritten alle paar Minuten. Einzelne
+# Werte sind damit nicht vergleichbar; erst das Integral ueber einen Tag
+# mittelt Rasterung und Alter heraus. Deshalb haengt an jeder Variante ein
+# total_daily_energy, und das ist die Zahl, die zaehlt.
+#
+# Ausgewertet wird mit kalibrierung-tools/vergleich.py gegen die
+# Tagesenergie des Wechselrichters.
+#
+# ------------------------------------------------------------
+# Timing
+# ------------------------------------------------------------
+# Die Varianten pollen, statt am on_value des Kanals zu haengen. Sie liegen
+# damit um bis zu ein Intervall neben der Messung - aber ALLE SIEBEN um
+# dasselbe, und verglichen werden sie untereinander. Ein gemeinsamer Versatz
+# kuerzt sich heraus.
+# ============================================================
+
+substitutions:
+  # Zwillingskanal, der den kalibrierten, aber unkorrigierten Strom liefert.
+  quelle: "ct${ch_id}_kal"
+
+  # Ruhestrom, nachts gemessen (ruhestrom.py).
+  i0_nacht: "0.2626"
+  # Ruhestrom, gegen den Wechselrichter gefittet - heutiger Stand.
+  i0_fit: "0.4100"
+  # Marge zum quadratischen Abzug, 7 x die Nachtstreuung des Kanals.
+  marge: "0.0302"
+  # Linearer Abzug, nach derselben Methode gefittet wie i0_fit.
+  lin_fit: "0.1950"
+  # Schwelle fuer die reine Totzone, ebenso gefittet.
+  tot_schwelle: "0.6600"
+
+  # Entschieden wird ueber die Tagesenergie - aber die Leistung zeigt,
+  # WO eine Variante danebenliegt, und ohne sie laeuft der Verlauf im
+  # Dashboard leer. Deshalb sichtbar. Preis: 8 Entities je Kanal mehr,
+  # also 40 statt 40+40. "true" schaltet sie wieder ab, dann bleiben nur
+  # die Zaehler - dann aber auch die Variantengrafiken entfernen.
+  test_power_internal: "false"
+
+  # ---- Selbstnachfuehrender Nullpunkt (quad_auto) ----
+  # Die ID der time:-Komponente des Geraets. total_daily_energy braucht
+  # ohnehin eine; hier steht ihr Name. Passt er nicht, scheitert
+  # `esphome config` mit "Couldn't find ID" - laut, nicht stumm.
+  zeit_id: "sntp_time"
+  # Volle Stunde, in der gelernt wird. 3 Uhr ist das ganze Jahr dunkel.
+  lern_stunde: "3"
+  # Nur Werte in diesem Band gelten als Ruhestrom. Das ist der eigentliche
+  # Schutz, nicht die Uhrzeit: faellt das WLAN des Wechselrichters mitten
+  # am Tag aus, liest der Kanal 4 A - weit ausserhalb, also wird nichts
+  # gelernt. Ein echter Strom von 0.2 A ergaebe am Messpunkt schon
+  # sqrt(0.2^2 + 0.26^2) = 0.33 A und faellt damit ebenfalls heraus.
+  lern_min: "0.18"
+  lern_max: "0.34"
+  # Harte Grenzen fuer den gelernten NACHTWERT (nicht fuer den
+  # angewandten). Selbst wenn alles andere versagt, kann er nicht
+  # davonlaufen.
+  i0_min: "0.15"
+  i0_max: "0.45"
+  # Wie stark eine Nacht zaehlt. 0.1 heisst: der Abstand zum neuen Wert
+  # schrumpft je Nacht um ein Zehntel, eine echte Drift ist nach rund
+  # einer Woche angekommen, ein einzelner Ausreisser bewegt 10 % - und
+  # der liegt wegen lern_min/lern_max ohnehin im Ruhestromband.
+  lern_alpha: "0.1"
+  # i0_fit / i0_nacht. Der gelernte Nachtwert wird damit auf die Hoehe
+  # gebracht, die der Fit gegen den Wechselrichter gefunden hat - sonst
+  # laeuft quad_auto auf quad_nacht zu, und das ist eine Variante, die
+  # es schon gibt. Dahinter steckt die Annahme, dass der Blindstrom im
+  # Betrieb proportional zum Ruhestrom mitgeht; "1.0" lernt stattdessen
+  # den reinen Nachtwert.
+  i0_faktor: "1.561"
+
+# ============================================================
+# quad_auto - derselbe Abzug, aber mit gelerntem Nullpunkt
+# ============================================================
+# Gegen quad_ohne_marge gestellt ist das ein sauberer Vergleich: gleiche
+# Rechnung, einziger Unterschied ist die HERKUNFT des Parameters. Was die
+# beiden trennt, ist genau das, was das Lernen bringt.
+#
+# Warum ueberhaupt: I0 ist gefittet, nicht gemessen, und der Filter des
+# Wechselrichters ist kapazitiv - der Strom haengt also an der
+# Netzspannung und damit an Jahres- und Tageszeit. Zwei Oktobertage sagen
+# nichts ueber Januar. Ein Nullpunkt, der sich jede Nacht selbst nachzieht,
+# hat kein Verfallsdatum.
+#
+# GELERNT wird der Nachtwert, ANGEWANDT wird er mal i0_faktor. Ohne
+# diesen Schritt laeuft quad_auto in wenigen Naechten auf i0_nacht zu -
+# also auf quad_nacht, eine Variante, die schon im Vergleich steht und
+# zu wenig abzieht. Der Faktor haelt die Hoehe des Fits und laesst nur
+# die Drift durch; das ist der Punkt der Uebung.
+#
+# Genau EINMAL je Nacht, nicht einmal je Minute: das Intervall feuert in
+# der Lernstunde 60-mal, und mit einem Alpha je Schritt waere die
+# Zeitkonstante das 60-fache dessen, was sie zu sein scheint. ct_lern_tag
+# haelt den Tag des letzten Schritts fest - ueberlebt den Neustart, sonst
+# lernt ein Geraet, das morgens um 3 bootet, zweimal.
+#
+# WICHTIG: ein Filter, der sich selbst verstellt, ist schwerer zu
+# durchschauen als eine Zahl im YAML. Deshalb ist der gelernte Wert ein
+# eigener Sensor - sonst lernt da etwas im Dunkeln, und bei einem komischen
+# Tagesertrag weiss niemand, mit welchem Nullpunkt er entstanden ist.
+# ============================================================
+
+globals:
+  # Der gelernte NACHTWERT. Startet auf dem gemessenen, nicht auf dem
+  # gefitteten - der Faktor macht daraus den angewandten Nullpunkt.
+  - id: ct${ch_id}_i0
+    type: float
+    restore_value: true        # ueberlebt den Neustart
+    initial_value: '${i0_nacht}f'
+  # Tag des letzten Lernschritts (1..366), damit es bei einem Neustart
+  # in der Lernstunde nicht ein zweites Mal zaehlt.
+  - id: ct${ch_id}_lern_tag
+    type: int
+    restore_value: true
+    initial_value: '0'
+
+interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          const auto t = id(${zeit_id}).now();
+          if (!t.is_valid() || t.hour != ${lern_stunde}) return;
+          if (t.day_of_year == id(ct${ch_id}_lern_tag)) return;   // heute schon
+          const float x = id(${quelle}).state;
+          if (std::isnan(x) || x < ${lern_min}f || x > ${lern_max}f) return;
+          float neu = (1.0f - ${lern_alpha}f) * id(ct${ch_id}_i0) + ${lern_alpha}f * x;
+          if (neu < ${i0_min}f) neu = ${i0_min}f;
+          if (neu > ${i0_max}f) neu = ${i0_max}f;
+          id(ct${ch_id}_i0) = neu;
+          id(ct${ch_id}_lern_tag) = t.day_of_year;
+
+sensor:
+  # ---- roh: keine Korrektur, die Kontrolle ----
+  - platform: template
+    name: "CH ${ch_id} Test roh"
+    id: ct${ch_id}_t_roh
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float u = id(${voltage_sensor_id}).state;
+      return i * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test roh kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_roh
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
+
+  # ---- quad_fit: der heutige Stand, Massstab fuer alles andere ----
+  - platform: template
+    name: "CH ${ch_id} Test quad_fit"
+    id: ct${ch_id}_t_qfit
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float i0 = ${i0_fit}f;
+      const float a = (i <= i0 + ${marge}f) ? 0.0f : sqrtf(i * i - i0 * i0);
+      const float u = id(${voltage_sensor_id}).state;
+      return a * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test quad_fit kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_qfit
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
+
+  # ---- quad_nacht: der Stand davor, mit dem gemessenen Ruhestrom ----
+  - platform: template
+    name: "CH ${ch_id} Test quad_nacht"
+    id: ct${ch_id}_t_qnacht
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float i0 = ${i0_nacht}f;
+      const float a = (i <= i0 + ${marge}f) ? 0.0f : sqrtf(i * i - i0 * i0);
+      const float u = id(${voltage_sensor_id}).state;
+      return a * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test quad_nacht kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_qnacht
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
+
+  # ---- quad_ohne_marge: die Wurzel liefert unter i0 von selbst 0 ----
+  # Trennt, was der Abzug tut, von dem, was die Marge tut. Ist die Marge
+  # ueberfluessig, faellt mit ihr auch die 37-48-W-Totzone weg.
+  - platform: template
+    name: "CH ${ch_id} Test quad_ohne_marge"
+    id: ct${ch_id}_t_qom
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float i0 = ${i0_fit}f;
+      const float d = i * i - i0 * i0;
+      const float a = (d <= 0.0f) ? 0.0f : sqrtf(d);
+      const float u = id(${voltage_sensor_id}).state;
+      return a * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test quad_ohne_marge kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_qom
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
+
+  # ---- linear_nacht: einfach abziehen, mit dem gemessenen Wert ----
+  - platform: template
+    name: "CH ${ch_id} Test linear_nacht"
+    id: ct${ch_id}_t_lnacht
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float a = (i <= ${i0_nacht}f) ? 0.0f : (i - ${i0_nacht}f);
+      const float u = id(${voltage_sensor_id}).state;
+      return a * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test linear_nacht kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_lnacht
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
+
+  # ---- linear_fit: derselbe Fit wie quad_fit, nur ohne Quadratur ----
+  # Der entscheidende Eintrag. Weicht er von quad_fit ab, liegt es an der
+  # RECHNUNG; weicht linear_nacht von linear_fit ab, am PARAMETER.
+  - platform: template
+    name: "CH ${ch_id} Test linear_fit"
+    id: ct${ch_id}_t_lfit
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float a = (i <= ${lin_fit}f) ? 0.0f : (i - ${lin_fit}f);
+      const float u = id(${voltage_sensor_id}).state;
+      return a * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test linear_fit kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_lfit
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
+
+  # ---- totzone: gar kein Abzug, nur eine Schwelle ----
+  - platform: template
+    name: "CH ${ch_id} Test totzone"
+    id: ct${ch_id}_t_tot
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float a = (i <= ${tot_schwelle}f) ? 0.0f : i;
+      const float u = id(${voltage_sensor_id}).state;
+      return a * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test totzone kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_tot
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
+
+  # ---- quad_auto: Abzug mit gelerntem Nullpunkt ----
+  - platform: template
+    name: "CH ${ch_id} I0 gelernt"   # angewandt, also mal i0_faktor
+    id: ct${ch_id}_i0_sensor
+    device_id: ${device_id}
+    unit_of_measurement: "A"
+    device_class: "current"
+    state_class: "measurement"
+    accuracy_decimals: 4
+    update_interval: 60s
+    lambda: 'return id(ct${ch_id}_i0) * ${i0_faktor}f;'
+  - platform: template
+    name: "CH ${ch_id} Test quad_auto"
+    id: ct${ch_id}_t_qauto
+    device_id: ${device_id}
+    internal: ${test_power_internal}
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: ${update_interval}
+    lambda: |-
+      const float i = id(${quelle}).state;
+      if (std::isnan(i)) return {};
+      const float i0 = id(ct${ch_id}_i0) * ${i0_faktor}f;
+      const float d = i * i - i0 * i0;
+      const float a = (d <= 0.0f) ? 0.0f : sqrtf(d);
+      const float u = id(${voltage_sensor_id}).state;
+      return a * (std::isnan(u) ? ${mains_voltage}f : u);
+  - platform: total_daily_energy
+    name: "CH ${ch_id} Test quad_auto kWh"
+    device_id: ${device_id}
+    power_id: ct${ch_id}_t_qauto
+    unit_of_measurement: "kWh"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    filters: [multiply: 0.001]
