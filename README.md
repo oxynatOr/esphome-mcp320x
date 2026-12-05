@@ -132,17 +132,9 @@ Every option of the hub, the sensor platform, the channels and the sequencer is 
 
 ## 🎯 The sequencer
 
-```mermaid
-gantt
-    dateFormat  X
-    axisFormat  %s
-    title One burst, then quiet (update_interval: 15s)
-    section Bus
-    CH0 measures   :a1, 0, 450
-    CH1 measures   :a2, 450, 900
-    CH2 measures   :a3, 900, 1350
-    idle           :done, 1350, 15000
-```
+<p align="center">
+  <img src="docs/sequencer.svg" alt="Sequencer burst: three channels measured one after another in 450 ms slots, then idle until the 15 s cycle is up" width="880">
+</p>
 
 Every component gets the bus to itself for one `slot`. Pick **evenly spaced** for a flat
 CPU load, or add `update_interval` for a **burst** so all channels are sampled close
