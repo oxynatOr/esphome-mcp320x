@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 500" width="1100" height="500" role="img" aria-labelledby="t d">
+  <title id="t">Same measuring windows, scheduled without and with the sequencer</title>
+  <desc id="d">Per channel two rows on one time axis: without the sequencer the 450 ms windows of three channels overlap and each gets about a third of the reads; with it each channel gets its own slot at the full rate, then the bus idles until the 15 second cycle is up. Not to scale.</desc>
+  <style>
+    :root { --bg:#ffffff; --panel:#f6f8fa; --fg:#1f2328; --muted:#656d76; --grid:#d8dee4; --ok:#2f9e44; --ghost:rgba(47,158,68,.28); --warn:#e8590c; --idle:rgba(101,109,118,.12); }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --panel:#161b22; --fg:#e6edf3; --muted:#8b949e; --grid:#30363d; --ok:#3fb950; --ghost:rgba(63,185,80,.30); --warn:#f08c3a; --idle:rgba(139,148,158,.14); }
+    }
+    text { font-family: -apple-system, "Segoe UI", system-ui, Helvetica, Arial, sans-serif; fill: var(--fg); }
+    .bg { fill: var(--bg); }
+    .panel { fill: var(--panel); }
+    .muted { fill: var(--muted); }
+    .lane { stroke: var(--grid); stroke-width: 1; }
+    .ok { fill: var(--ok); }
+    .warn { fill: var(--warn); fill-opacity: .9; }
+    .band { fill: var(--warn); fill-opacity: .16; }
+    .ghost { fill: var(--ghost); }
+    .idle { fill: var(--idle); stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .brace { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+    .head { font-size: 22px; font-weight: 700; }
+    .sub { font-size: 16px; }
+    .lab { font-size: 17px; font-weight: 600; }
+    .small { font-size: 15px; }
+    .white text { fill: #fff; font-size: 14px; font-weight: 600; }
+    .tw { fill: var(--warn); }
+    .tg { fill: var(--ok); }
+  </style>
+  <rect class="bg" width="1100" height="500"/>
+  <rect class="panel" x="20" y="16" width="1060" height="468" rx="14"/>
+
+  <text x="44" y="50" class="head">Same measuring windows, two ways to schedule them</text>
+  <text x="44" y="74" class="sub muted">every channel measures for 450 ms &#8212; the question is whether the windows overlap</text>
+
+  <!-- legend -->
+  <rect class="warn" x="44" y="96" width="18" height="18" rx="4"/>
+  <text x="72" y="111" class="lab tw">Without the sequencer</text>
+  <text x="72" y="133" class="small">windows overlap, so each channel gets only about &#8531; of the reads</text>
+  <text x="72" y="153" class="small">&#8594; the RMS reads too high, an idle clamp shows a few mA</text>
+
+  <rect class="ok" x="580" y="96" width="18" height="18" rx="4"/>
+  <text x="608" y="111" class="lab tg">With the sequencer</text>
+  <text x="608" y="133" class="small">one slot per channel, so each one gets the full rate</text>
+  <text x="608" y="153" class="small">&#8594; then idle until the cycle is up</text>
+
+  <!-- lane separators -->
+  <g class="lane">
+    <line x1="44" y1="176" x2="1056" y2="176"/>
+    <line x1="44" y1="240" x2="1056" y2="240"/>
+    <line x1="44" y1="304" x2="1056" y2="304"/>
+    <line x1="44" y1="368" x2="1056" y2="368"/>
+  </g>
+  <text x="44" y="214" class="lab">CH 0</text>
+  <text x="44" y="278" class="lab">CH 1</text>
+  <text x="44" y="342" class="lab">CH 2</text>
+
+  <!-- idle phase of the sequencer -->
+  <rect class="panel" x="500" y="182" width="430" height="180" rx="10"/>
+  <rect class="idle" x="500" y="182" width="430" height="180" rx="10"/>
+  <text x="715" y="262" text-anchor="middle" class="lab">idle</text>
+  <text x="715" y="286" text-anchor="middle" class="small muted">Wi-Fi, API and the rest get the CPU</text>
+
+  <!-- where all three windows run at once -->
+  <rect class="band" x="230" y="182" width="30" height="180" rx="4"/>
+
+  <!-- CH 0 -->
+  <rect class="warn" x="150" y="184" width="110" height="22" rx="6"/>
+  <rect class="ok"   x="150" y="210" width="110" height="22" rx="6"/>
+  <!-- CH 1 -->
+  <rect class="warn" x="190" y="248" width="110" height="22" rx="6"/>
+  <rect class="ok"   x="260" y="274" width="110" height="22" rx="6"/>
+  <!-- CH 2 -->
+  <rect class="warn" x="230" y="312" width="110" height="22" rx="6"/>
+  <rect class="ok"   x="370" y="338" width="110" height="22" rx="6"/>
+  <g class="white" text-anchor="middle">
+    <text x="205" y="200">450 ms</text><text x="205" y="226">450 ms</text>
+    <text x="245" y="264">450 ms</text><text x="315" y="290">450 ms</text>
+    <text x="285" y="328">450 ms</text><text x="425" y="354">450 ms</text>
+  </g>
+  <text x="245" y="173" text-anchor="middle" class="small tw" style="font-weight:600">all 3 at once</text>
+
+  <!-- next round (sequencer) -->
+  <rect class="ghost" x="940" y="210" width="110" height="22" rx="6"/>
+  <text x="995" y="226" text-anchor="middle" class="small muted">next round</text>
+
+  <!-- braces -->
+  <path class="brace" d="M150 380 V390 H480 V380"/>
+  <text x="315" y="412" text-anchor="middle" class="lab">burst: 3 &#215; 450 ms = 1.35 s</text>
+  <path class="brace" d="M150 424 V434 H1050 V424"/>
+  <text x="600" y="456" text-anchor="middle" class="lab">update_interval: 15 s &#8212; one round</text>
+  <text x="1056" y="474" text-anchor="end" class="small muted">not to scale (the burst is 9 % of the round)</text>
+</svg>

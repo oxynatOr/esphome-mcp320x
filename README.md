@@ -19,7 +19,7 @@ built for current clamps that have to be *right*, not just plausible.
 
 <br>
 
-<img src="docs/overview.svg" alt="2.9 times the sample rate: median 8782 SPS with mcp320x against 1781 to 3085 with the upstream component, and how the sequencer gets there: one channel measures at a time instead of overlapping windows" width="880">
+<img src="docs/benchmark-sps.svg" alt="Sample rate per channel: 1781 SPS median with the upstream component, 8782 SPS with mcp320x and the sequencer" width="880">
 
 </div>
 
@@ -132,7 +132,11 @@ Every option of the hub, the sensor platform, the channels and the sequencer is 
 
 ## 🎯 The sequencer
 
-Every component gets the bus to itself for one `slot` (the lower graph of the picture at the top). Pick **evenly spaced** for a flat
+<p align="center">
+  <img src="docs/sequencer.svg" alt="Same 450 ms windows of three channels: overlapping without the sequencer, one slot each with it, then idle until the 15 s cycle is up" width="880">
+</p>
+
+Every component gets the bus to itself for one `slot`. Pick **evenly spaced** for a flat
 CPU load, or add `update_interval` for a **burst** so all channels are sampled close
 together and can be compared against each other.
 
