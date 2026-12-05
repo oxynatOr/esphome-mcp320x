@@ -1,60 +1,92 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 340" width="1100" height="340" role="img" aria-labelledby="t d">
-  <title id="t">Sequencer burst: one channel measures at a time, then the bus idles until the cycle is up</title>
-  <desc id="d">Three channels are measured one after another in slots of 450 ms, then the sequencer idles until update_interval of 15 seconds is reached and the next round starts. Not to scale.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 540" width="1100" height="540" role="img" aria-labelledby="t d">
+  <title id="t">Without and with the sequencer</title>
+  <desc id="d">Top: without the sequencer, the measuring windows of three ct_clamp channels overlap and each channel only gets a share of the conversions. Bottom: with the sequencer, one channel measures at a time in a 450 ms slot at the full rate, then the bus idles until the 15 second cycle is up. Not to scale.</desc>
   <style>
-    :root { --bg:#ffffff; --fg:#1f2328; --muted:#656d76; --grid:#d8dee4; --bar:#2f9e44; --ghost:rgba(47,158,68,.28); --idle:rgba(101,109,118,.10); }
+    :root { --bg:#ffffff; --panel:#f6f8fa; --fg:#1f2328; --muted:#656d76; --grid:#d8dee4; --ok:#2f9e44; --ghost:rgba(47,158,68,.28); --warn:#e8590c; --idle:rgba(101,109,118,.12); }
     @media (prefers-color-scheme: dark) {
-      :root { --bg:#0d1117; --fg:#e6edf3; --muted:#8b949e; --grid:#30363d; --bar:#3fb950; --ghost:rgba(63,185,80,.30); --idle:rgba(139,148,158,.12); }
+      :root { --bg:#0d1117; --panel:#161b22; --fg:#e6edf3; --muted:#8b949e; --grid:#30363d; --ok:#3fb950; --ghost:rgba(63,185,80,.30); --warn:#f08c3a; --idle:rgba(139,148,158,.14); }
     }
     text { font-family: -apple-system, "Segoe UI", system-ui, Helvetica, Arial, sans-serif; fill: var(--fg); }
     .bg { fill: var(--bg); }
+    .panel { fill: var(--panel); }
     .muted { fill: var(--muted); }
     .lane { stroke: var(--grid); stroke-width: 1; }
-    .slot { fill: var(--bar); }
+    .ok { fill: var(--ok); }
+    .warn { fill: var(--warn); fill-opacity: .88; }
     .ghost { fill: var(--ghost); }
     .idle { fill: var(--idle); stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 5; }
     .brace { fill: none; stroke: var(--muted); stroke-width: 1.5; }
-    .lab { font-size: 18px; font-weight: 600; }
+    .head { font-size: 22px; font-weight: 700; }
+    .head.bad { fill: var(--warn); }
+    .head.good { fill: var(--ok); }
+    .sub { font-size: 16px; }
+    .lab { font-size: 17px; font-weight: 600; }
     .small { font-size: 15px; }
     .white { fill: #fff; font-size: 15px; font-weight: 600; }
   </style>
 
-  <rect class="bg" width="1100" height="340"/>
+  <rect class="bg" width="1100" height="540"/>
 
-  <!-- cycle bracket -->
-  <path class="brace" d="M150 62 V50 H930 V62"/>
-  <text x="540" y="38" text-anchor="middle" class="lab">update_interval: 15 s &#8212; one round</text>
+  <!-- ===== Without the sequencer ===== -->
+  <rect class="panel" x="20" y="16" width="1060" height="196" rx="14"/>
+  <text x="44" y="50" class="head bad">Without the sequencer</text>
+  <text x="44" y="74" class="sub muted">every ct_clamp samples whenever its own timer fires, so the windows overlap</text>
 
-  <!-- lanes -->
   <g class="lane">
-    <line x1="40" y1="128" x2="1060" y2="128"/>
-    <line x1="40" y1="180" x2="1060" y2="180"/>
-    <line x1="40" y1="232" x2="1060" y2="232"/>
+    <line x1="44" y1="130" x2="680" y2="130"/>
+    <line x1="44" y1="162" x2="680" y2="162"/>
+    <line x1="44" y1="194" x2="680" y2="194"/>
   </g>
-  <text x="40" y="112" class="lab">CH 0</text>
-  <text x="40" y="164" class="lab">CH 1</text>
-  <text x="40" y="216" class="lab">CH 2</text>
+  <text x="44" y="121" class="lab">CH 0</text>
+  <text x="44" y="153" class="lab">CH 1</text>
+  <text x="44" y="185" class="lab">CH 2</text>
 
-  <!-- idle band behind the measuring slots' lanes -->
-  <rect class="idle" x="490" y="84" width="440" height="148" rx="10"/>
-  <text x="710" y="150" text-anchor="middle" class="lab">idle</text>
-  <text x="710" y="176" text-anchor="middle" class="small muted">Wi-Fi, API and everything else get the CPU</text>
+  <rect class="warn" x="150" y="100" width="330" height="22" rx="6"/>
+  <rect class="warn" x="250" y="132" width="330" height="22" rx="6"/>
+  <rect class="warn" x="330" y="164" width="330" height="22" rx="6"/>
 
-  <!-- round 1: one channel at a time -->
-  <rect class="slot" x="150" y="94"  width="110" height="34" rx="7"/>
-  <rect class="slot" x="260" y="146" width="110" height="34" rx="7"/>
-  <rect class="slot" x="370" y="198" width="110" height="34" rx="7"/>
-  <text x="205" y="116" text-anchor="middle" class="white">450 ms</text>
-  <text x="315" y="168" text-anchor="middle" class="white">450 ms</text>
-  <text x="425" y="220" text-anchor="middle" class="white">450 ms</text>
+  <text x="700" y="124" class="lab" style="fill: var(--warn)">3 windows at once</text>
+  <text x="700" y="148" class="small">each channel gets only about &#8531; of the reads</text>
+  <text x="700" y="170" class="small">too few samples &#8594; the RMS reads too high,</text>
+  <text x="700" y="190" class="small">an idle clamp shows a few mA instead of 0</text>
 
-  <!-- next round (ghost) -->
-  <rect class="ghost" x="940" y="94" width="110" height="34" rx="7"/>
-  <text x="995" y="116" text-anchor="middle" class="small muted">next round</text>
+  <!-- ===== With the sequencer ===== -->
+  <rect class="panel" x="20" y="228" width="1060" height="294" rx="14"/>
+  <text x="44" y="262" class="head good">With the sequencer</text>
+  <text x="44" y="286" class="sub muted">one channel owns the bus for one slot, so each one gets the full rate</text>
 
-  <!-- slot brace under the lanes -->
-  <path class="brace" d="M150 252 V264 H480 V252"/>
-  <text x="315" y="288" text-anchor="middle" class="lab">burst: 3 &#215; slot (450 ms) = 1.35 s</text>
+  <g class="lane">
+    <line x1="44" y1="340" x2="1056" y2="340"/>
+    <line x1="44" y1="372" x2="1056" y2="372"/>
+    <line x1="44" y1="404" x2="1056" y2="404"/>
+  </g>
+  <text x="44" y="331" class="lab">CH 0</text>
+  <text x="44" y="363" class="lab">CH 1</text>
+  <text x="44" y="395" class="lab">CH 2</text>
 
-  <text x="1060" y="322" text-anchor="end" class="small muted">not to scale &#183; the burst is 9 % of the 15 s</text>
+  <!-- idle phase -->
+  <rect class="panel" x="500" y="304" width="430" height="108" rx="10"/>
+  <rect class="idle" x="500" y="304" width="430" height="108" rx="10"/>
+  <text x="715" y="352" text-anchor="middle" class="lab">idle</text>
+  <text x="715" y="376" text-anchor="middle" class="small muted">Wi-Fi, API and the rest get the CPU</text>
+
+  <!-- slots -->
+  <rect class="ok" x="150" y="310" width="110" height="22" rx="6"/>
+  <rect class="ok" x="260" y="342" width="110" height="22" rx="6"/>
+  <rect class="ok" x="370" y="374" width="110" height="22" rx="6"/>
+  <text x="205" y="326" text-anchor="middle" class="white">450 ms</text>
+  <text x="315" y="358" text-anchor="middle" class="white">450 ms</text>
+  <text x="425" y="390" text-anchor="middle" class="white">450 ms</text>
+
+  <!-- next round -->
+  <rect class="ghost" x="940" y="310" width="110" height="22" rx="6"/>
+  <text x="995" y="326" text-anchor="middle" class="small muted">next round</text>
+
+  <!-- braces -->
+  <path class="brace" d="M150 424 V434 H480 V424"/>
+  <text x="315" y="456" text-anchor="middle" class="lab">burst: 3 &#215; 450 ms = 1.35 s</text>
+  <path class="brace" d="M150 470 V480 H1050 V470"/>
+  <text x="600" y="502" text-anchor="middle" class="lab">update_interval: 15 s &#8212; one round</text>
+
+  <text x="1056" y="516" text-anchor="end" class="small muted">not to scale (the burst is 9 % of the round)</text>
 </svg>

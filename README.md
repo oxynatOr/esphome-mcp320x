@@ -133,7 +133,7 @@ Every option of the hub, the sensor platform, the channels and the sequencer is 
 ## 🎯 The sequencer
 
 <p align="center">
-  <img src="docs/sequencer.svg" alt="Sequencer burst: three channels measured one after another in 450 ms slots, then idle until the 15 s cycle is up" width="880">
+  <img src="docs/sequencer.svg" alt="Without the sequencer the measuring windows of three channels overlap and each gets a third of the reads; with it, one channel measures at a time in 450 ms slots at the full rate, then the bus idles until the 15 s cycle is up" width="880">
 </p>
 
 Every component gets the bus to itself for one `slot`. Pick **evenly spaced** for a flat
