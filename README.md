@@ -132,7 +132,7 @@ Every option of the hub, the sensor platform, the channels and the sequencer is 
 
 ## 🎯 The sequencer
 
-Every component gets the bus to itself for one `slot` (the lower half of the picture at the top). Pick **evenly spaced** for a flat
+Every component gets the bus to itself for one `slot` (the lower graph of the picture at the top). Pick **evenly spaced** for a flat
 CPU load, or add `update_interval` for a **burst** so all channels are sampled close
 together and can be compared against each other.
 
